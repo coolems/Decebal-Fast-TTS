@@ -45,7 +45,7 @@ Options:
 | `--voice` | `voices/voice.wav` | the reference recording |
 | `--outdir` | folder of `--text` | where `line_NN.wav` are written |
 | `--steps` | `10` | denoising steps: 5 fast, 12 highest quality |
-| `--speed` | `1.0` | 0.7 slow - 2.0 fast |
+| `--speed` | `0.95` | 0.7 slow - 2.0 fast |
 | `--silence` | `0.3` | pause between chunks, seconds |
 | `--rebuild` | off | force a fresh style build |
 
@@ -63,6 +63,18 @@ deschisă / paranteză închisă, `^` la puterea, `%` procente, `<` mai mic,
 `>` mai mare. Numbers up to 999999 are written as words (21000 -> "douăzeci
 și una de mii"); a decimal point is read `punct` (3.14 -> "trei punct
 paisprezece"). A block with a number above 999999 is left as written.
+
+## Pauses in compound numbers
+
+Supertonic leaves a 30-100 ms dip around "și" inside numbers ("douăzeci ... și ... patru").
+`engine.py` tightens it after synthesis: 5 ms frames 30 dB below the loudest frame are
+silence, silent runs of 20-100 ms are cut down to `_GAP_KEEP_MS` (28 ms) with a 4 ms
+crossfade, and longer pauses (punctuation, `--silence`) are kept. A gap followed by a long
+high-frequency burst (the "ș" of "și") is always cut - up to 400 ms (`_GAP_SI_MAX_MS`) - and
+down to `_GAP_KEEP_SI_MS` (14 ms) instead of 28, so "treizeci și" sits closer than "și patru".
+When a long fricative run precedes the gap as well (the "și" itself), the same cut leaves
+`_GAP_KEEP_MS` (28 ms) instead of 14: the seam "și | șapte" then does not arrive too fast.
+`DecebalTTS(tighten_gaps=False)` switches the step off.
 
 ## Layout
 

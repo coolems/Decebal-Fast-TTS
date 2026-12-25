@@ -5,7 +5,7 @@ One WAV per line, named by line number, written in the folder of the text file:
 
 Run from the project folder:
   .venv\\Scripts\\python speak.py
-Options: --steps 10 --speed 1.0 --text test/text_sample.txt --outdir . --rebuild
+Options: --steps 10 --speed 0.95 --text test/text_sample.txt --outdir . --rebuild
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--outdir", type=Path, default=None,
                         help="default: the folder of --text")
     parser.add_argument("--steps", type=int, default=10, help="denoising steps (5 low - 12 high)")
-    parser.add_argument("--speed", type=float, default=1.0, help="0.7 slow - 2.0 fast")
+    parser.add_argument("--speed", type=float, default=0.95, help="0.7 slow - 2.0 fast")
     parser.add_argument("--silence", type=float, default=0.3, help="silence between chunks, seconds")
     parser.add_argument("--rebuild", action="store_true", help="force a fresh style build")
     args = parser.parse_args(argv)
