@@ -49,6 +49,21 @@ Options:
 | `--silence` | `0.3` | pause between chunks, seconds |
 | `--rebuild` | off | force a fresh style build |
 
+## Math text
+
+Every line goes through `addons/math_addon.py` before synthesis. Math blocks
+(numbers, `+ - * / ^ % = < > ( )` and spaces, with at least one number and one
+operator) become Romanian words; the rest of the line is left untouched:
+
+    (80-30)*5-4=x  ->  paranteză deschisă optzeci minus treizeci paranteză
+                       închisă înmulțit cinci minus patru egal x
+
+`+` plus, `-` minus, `*` înmulțit, `/` împărțit, `=` egal, `(` `)` paranteză
+deschisă / paranteză închisă, `^` la puterea, `%` procente, `<` mai mic,
+`>` mai mare. Numbers up to 999999 are written as words (21000 -> "douăzeci
+și una de mii"); a decimal point is read `punct` (3.14 -> "trei punct
+paisprezece"). A block with a number above 999999 is left as written.
+
 ## Layout
 
 ```
@@ -56,6 +71,7 @@ speak.py            entry point: voice.wav + text file -> line_NN.wav
 engine.py           Supertonic 3 runtime (model/, lang="ro")
 voice.py            voice.wav -> Supertonic style JSON (ECAPA identity match)
 train_voice.py      gradient voice clone (slow, closer match)
+addons/math_addon.py  math blocks -> spoken Romanian (applied by speak.py)
 requirements.txt    pinned dependencies
 model/              Supertonic 3 ONNX weights + LICENSE (OpenRAIL-M) + preset styles
 models/             SpeechBrain ECAPA checkpoint (Apache-2.0)

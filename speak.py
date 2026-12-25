@@ -16,6 +16,7 @@ from pathlib import Path
 
 import soundfile as sf
 
+from addons.math_addon import MathAddon
 from engine import DecebalTTS
 from voice import STYLE_JSON, VOICE_WAV, build_style, resolve_style
 
@@ -54,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"style rebuilt: recipe={report['recipe']} similarity={report['similarity']}")
     style = resolve_style(engine, reference=args.voice, style_path=STYLE_JSON)
 
+    addon = MathAddon()
     outdir = args.outdir or args.text.parent
     outdir.mkdir(parents=True, exist_ok=True)
     lines = read_lines(args.text)
@@ -61,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
 
     for number, line in enumerate(lines, start=1):
         started = time.perf_counter()
+        line = addon.transform(line)
         samples, duration = engine.speak(line, style)
         destination = outdir / f"line_{number:02d}.wav"
         sf.write(destination, samples, engine.sample_rate, subtype="PCM_16")
