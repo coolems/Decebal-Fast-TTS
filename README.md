@@ -15,6 +15,8 @@ There is **no voice selector** - the voice is the WAV file in `voices/voice.wav`
 - Python 3.12 (3.11+ works), CPU only - no GPU needed.
 - **Git LFS**: the model weights and voice recordings are LFS objects.
 - ~1 GB free disk (weights ~392 MB, speaker checkpoint ~89 MB, venv ~1.2 GB).
+- `faster-whisper` (in requirements.txt) for the ASR check; its Whisper medium model
+  (~1.5 GB) is downloaded on first use unless already in the Hugging Face cache.
 
 ## Install
 
@@ -45,8 +47,11 @@ Options:
 | `--voice` | `voices/voice.wav` | the reference recording |
 | `--outdir` | folder of `--text` | where `line_NN.wav` are written |
 | `--steps` | `10` | denoising steps: 5 fast, 12 highest quality |
-| `--speed` | `0.95` | 0.7 slow - 2.0 fast |
-| `--silence` | `0.3` | pause between chunks, seconds |
+| `--speed` | `0.95` | 0.7 slow - 2.0 fast (base speed of the sentence loop) |
+| `--silence` | `0.3` | single-pass path only (voice probes); the sentence loop joins with 350 ms |
+| `--seed` | `1000` | base seed: line N starts at seed + (N-1)*1000, each sentence +100 |
+| `--no-verify` | off | skip the Whisper ASR check |
+| `--no-adapt` | off | skip the per-sentence speed adaptation |
 | `--rebuild` | off | force a fresh style build |
 
 ## Math text
@@ -76,11 +81,45 @@ When a long fricative run precedes the gap as well (the "și" itself), the same 
 `_GAP_KEEP_MS` (28 ms) instead of 14: the seam "și | șapte" then does not arrive too fast.
 `DecebalTTS(tighten_gaps=False)` switches the step off.
 
+## Natural pacing (sentence loop)
+
+`speak.py` does not synthesize a whole line in one pass. The line is split into
+sentences (at `.`, `!`, `?`), every sentence is synthesized on its own and the
+takes are joined with a 350 ms pause (`_PAUSE_KEEP_MS`).
+
+- **Fixed seed.** Each sentence take is rendered after `np.random.seed(seed)`
+  with seed = `--seed` (default 1000) + sentence index * 100, and +1000 per line.
+  Supertonic's sampler is noisy and an unseeded take can restart a word
+  ("res ... respectului"); the fixed seed makes a good take repeatable.
+- **ASR check (`verify.py`).** Every take is transcribed with faster-whisper
+  medium (Romanian, CUDA when present) and aligned with the sentence text. A
+  take is rejected when a word is repeated (an inserted token that repeats a
+  neighbour, or an adjacent duplicate) or the word error rate is above
+  `MAX_WER` (12 %); the sentence is then re-synthesized with seed + 1, up to 3
+  takes. A whole-sentence transcript can fold a doubled phrase into one word,
+  so the take is also scanned in 2.8 s clips (1.4 s hop, word timestamps): an
+  adjacent repeated phrase of up to 3 words ("mod liber, mod liber") rejects
+  the take too. `--no-verify` switches the check off. The Whisper model
+  (~1.5 GB) is downloaded on first use unless it is already in the Hugging
+  Face cache.
+- **Adaptive speed.** The syllable rate is measured per sentence (vowels of the
+  text, digits read as numbers, divided by the trimmed take length). A sentence
+  above min(1.08 * the line's median rate, 6.0 syllables/s) is re-synthesized
+  with speed * target / rate (never below 0.70). `--no-adapt` switches it off.
+- **Pause cap.** `_tighten_gaps` cuts any gap of 800 ms or more (`_PAUSE_MIN_MS`)
+  down to 350 ms, so a long model pause cannot stay a 1.5 s hole. Sentence
+  edges are trimmed (15 ms margin, 5 ms fade) before the join.
+
+`engine.speak(..., natural=True, ...)` is this path; `natural=False` (default)
+keeps the single synthesize() call used by the voice.py probes.
+
 ## Layout
 
 ```
 speak.py            entry point: voice.wav + text file -> line_NN.wav
-engine.py           Supertonic 3 runtime (model/, lang="ro")
+engine.py           Supertonic 3 runtime + sentence loop (model/, lang="ro")
+text_utils.py       sentence split + Romanian syllable count
+verify.py           faster-whisper ASR check (repeat / WER, short-clip scan)
 voice.py            voice.wav -> Supertonic style JSON (ECAPA identity match)
 train_voice.py      gradient voice clone (slow, closer match)
 addons/math_addon.py  math blocks -> spoken Romanian (applied by speak.py)
