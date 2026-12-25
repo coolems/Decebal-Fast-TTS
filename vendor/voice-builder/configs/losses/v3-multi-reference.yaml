@@ -1,0 +1,9 @@
+# Multi-reference V3 uses a weaker drift penalty and a hard TTL trust region.
+speaker: 1.0
+f0: 0.0
+energy: 0.0
+duration: 0.0
+pause: 0.0
+spectral: 0.0
+style_ttl_drift: 0.1
+style_dp_drift: 0.0

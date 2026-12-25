@@ -1,0 +1,6 @@
+speaker: 1.0
+f0: 0.1
+energy: 0.1
+duration: 0.1
+pause: 0.05
+spectral: 0.1

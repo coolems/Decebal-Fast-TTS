@@ -1,0 +1,119 @@
+# Decebal-Fast-TTS
+
+Local Romanian text-to-speech on **Supertonic 3** (ONNX, on-device, no API calls).
+There is **no voice selector** - the voice is the WAV file in `voices/voice.wav`.
+
+## What it does
+
+1. Reads a text file, one sentence per line (`test/text_sample.txt` by default).
+2. Derives a Supertonic voice style from `voices/voice.wav` (cached, rebuilt when the WAV changes).
+3. Synthesizes each line in Romanian and writes `line_01.wav`, `line_02.wav`, ...
+   **in the same folder as the text file** (44.1 kHz, mono, PCM 16).
+
+## Requirements
+
+- Python 3.12 (3.11+ works), CPU only - no GPU needed.
+- **Git LFS**: the model weights and voice recordings are LFS objects.
+- ~1 GB free disk (weights ~392 MB, speaker checkpoint ~89 MB, venv ~1.2 GB).
+
+## Install
+
+```bat
+git lfs install
+git clone https://github.com/coolems/Decebal-Fast-TTS
+cd Decebal-Fast-TTS
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+On Linux/macOS use `.venv/bin/python` everywhere instead of `.venv\Scripts\python`.
+
+Always run the scripts with **this project's interpreter**. A system Python has no
+`speechbrain` and `speak.py` will fail with `ModuleNotFoundError`.
+
+## Run
+
+```bat
+.venv\Scripts\python speak.py
+```
+
+Options:
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--text` | `test/text_sample.txt` | one sentence per line |
+| `--voice` | `voices/voice.wav` | the reference recording |
+| `--outdir` | folder of `--text` | where `line_NN.wav` are written |
+| `--steps` | `10` | denoising steps: 5 fast, 12 highest quality |
+| `--speed` | `1.0` | 0.7 slow - 2.0 fast |
+| `--silence` | `0.3` | pause between chunks, seconds |
+| `--rebuild` | off | force a fresh style build |
+
+## Layout
+
+```
+speak.py            entry point: voice.wav + text file -> line_NN.wav
+engine.py           Supertonic 3 runtime (model/, lang="ro")
+voice.py            voice.wav -> Supertonic style JSON (ECAPA identity match)
+train_voice.py      gradient voice clone (slow, closer match)
+requirements.txt    pinned dependencies
+model/              Supertonic 3 ONNX weights + LICENSE (OpenRAIL-M) + preset styles
+models/             SpeechBrain ECAPA checkpoint (Apache-2.0)
+voices/voice.wav    the voice - replace it with your own recording
+voices/voice.style.json   derived style, cached by the SHA-256 of voice.wav
+test/text_sample.txt      10 Romanian sentences with diacritics
+vendor/voice-builder/     MIT voice-style optimizer (see LICENSES.md)
+```
+
+## How voice.wav becomes a voice
+
+Supertonic does not take audio as a voice; a voice is a style JSON
+(`style_ttl` 1x50x256 + `style_dp` 1x8x16). So `voice.py` measures identity instead:
+
+1. `voices/voice.wav` is resampled to 16 kHz and embedded with SpeechBrain ECAPA-TDNN.
+2. Each built-in preset is synthesized once (a Romanian probe sentence) and embedded the same way.
+3. The best preset and blends of the top presets are tried; the highest cosine similarity wins
+   and is written to `voices/voice.style.json`.
+
+That is a fast identity match, not a full clone. The cache is stamped with the SHA-256 of
+`voice.wav`, so swapping the recording rebuilds the style automatically.
+
+## Closer clone
+
+```bat
+.venv\Scripts\python train_voice.py --steps 60
+.venv\Scripts\python train_voice.py --steps 200 --reference-text voices\voice.txt
+```
+
+`train_voice.py` uses the vendored MIT optimizer: model weights and `style_dp` stay frozen,
+only `style_ttl` is trained against the ECAPA embedding of the reference, inside a trust
+region (`--max-ttl-delta 0.1`). Roughly 5 s per step on a desktop CPU, so 200 steps is about
+15 minutes. `--reference-text` is the transcript of the recording (recommended). The trained
+JSON is stamped with the SHA-256 of `voice.wav`, so `speak.py` keeps using it until the WAV changes.
+
+## Romanian
+
+`lang="ro"` is native in Supertonic 3. The diacritics ă â î ș ț are handled by NFKD
+decomposition in the model's unicode indexer (verified: `ă -> a + breve`, both indexed, and
+`validate_text` reports no unsupported characters for the sample file). Output is 44.1 kHz.
+
+Supertonic **2** has no Romanian diacritics in its indexer - this project uses Supertonic 3.
+
+## Recording tips
+
+Quiet room, 1-3 minutes of natural speech, one speaker, no music or overlap. Ten seconds
+works but gives a weaker match. Any sample rate is accepted (resampled to 16 kHz for the
+identity embedding). `voices/voice_female.wav` is kept as a second example voice:
+`.venv\Scripts\python speak.py --voice voices\voice_female.wav`.
+
+## License and attribution
+
+- Code in this repo: **MIT** (`LICENSE`).
+- Supertonic 3 weights: **OpenRAIL-M** (`model/LICENSE` ships with them); its use
+  restrictions travel with every copy and with derived voice styles.
+- SpeechBrain ECAPA checkpoint: **Apache-2.0**.
+- `vendor/voice-builder/`: third-party **MIT** code, its LICENSE/NOTICE kept beside it.
+- `voices/*.wav`: recordings of real people. No license is granted for a speaker's voice
+  or identity - clone only voices you own or have explicit permission to use.
+
+Full inventory: `LICENSES.md`. Not affiliated with Supertone Inc.
