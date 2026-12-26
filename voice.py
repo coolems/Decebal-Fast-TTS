@@ -267,7 +267,8 @@ def nearest_preset(reference: Path = VOICE_WAV, probe_steps: int = 6):
     return best[1]
 
 
-def resolve_style(engine, reference: Path = VOICE_WAV, style_path: Path = STYLE_JSON):
+def resolve_style(engine, reference: Path = VOICE_WAV, style_path: Path = STYLE_JSON,
+                  verbose: bool = True):
     """Return the style for voices/voice.wav, rebuilding the cache when it changed."""
     if not reference.is_file():
         raise VoiceError(f"missing reference voice: {reference}")
@@ -280,6 +281,7 @@ def resolve_style(engine, reference: Path = VOICE_WAV, style_path: Path = STYLE_
         if metadata.get("source_sha256") == digest:
             return engine.style_from_json(style_path)
     report = build_style(engine, reference=reference, output=style_path, mode="fast")
-    print(f"voice style built from {reference.name}: recipe={report['recipe']} "
-          f"similarity={report['similarity']} ({report['metadata']['seconds']}s)")
+    if verbose:
+        print(f"voice style built from {reference.name}: recipe={report['recipe']} "
+              f"similarity={report['similarity']} ({report['metadata']['seconds']}s)")
     return engine.style_from_json(style_path)

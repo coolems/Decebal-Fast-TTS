@@ -27,7 +27,7 @@ LANGUAGE = "ro"
 # _GAP_KEEP_MS so the number runs in one breath; longer pauses are left alone.
 _GAP_LEVEL_DB = -30.0    # a 5 ms frame this far below the loudest frame is silence
 _GAP_MIN_MS = 20.0       # shorter dips are ordinary consonants
-_GAP_MAX_MS = 100.0      # longer pauses are punctuation, kept
+_GAP_MAX_MS = 1.0      # longer pauses are punctuation, kept
 _GAP_SI_MAX_MS = 400.0   # ...unless they sit in front of "si" (a long [ʃ]), then they are cut too
 _GAP_KEEP_MS = 28.0      # length a tightened gap is left with
 _GAP_KEEP_SI_MS = 14.0   # same, for the gap in front of "si" (long [ʃ] after the gap)
@@ -180,7 +180,8 @@ class DecebalTTS:
         return _trim_silence(samples, self.sample_rate)
 
     def speak(self, text: str, style: Style, steps: int | None = None, *, natural: bool = False,
-              seed: int | None = None, verify: bool = False, adapt: bool = False
+              seed: int | None = None, verify: bool = False, adapt: bool = False,
+              verbose: bool = False
               ) -> tuple[np.ndarray, float]:
         """Synthesize one Romanian string. Returns (float32 mono samples, seconds).
 
@@ -189,7 +190,7 @@ class DecebalTTS:
         synthesize() call for the whole text (voice.py probes).
         """
         if natural:
-            return self._speak_natural(text, style, steps, seed, verify, adapt)
+            return self._speak_natural(text, style, steps, seed, verify, adapt, verbose)
         wav, _ = self.engine.synthesize(
             text=text,
             voice_style=style,
@@ -205,7 +206,7 @@ class DecebalTTS:
 
 
     def _speak_natural(self, text: str, style: Style, steps: int | None, seed: int | None,
-                       verify: bool, adapt: bool) -> tuple[np.ndarray, float]:
+                       verify: bool, adapt: bool, verbose: bool = False) -> tuple[np.ndarray, float]:
         sentences = split_sentences(text)
         if not sentences:
             raise ValueError("no text to speak")
@@ -233,7 +234,8 @@ class DecebalTTS:
                 from verify import check_transcript, get_verifier
                 verifier = get_verifier()
             except Exception as exc:  # noqa: BLE001 - whisper is optional
-                print(f"warning: ASR check skipped: {exc}", file=sys.stderr)
+                if verbose:
+                    print(f"warning: ASR check skipped: {exc}", file=sys.stderr)
                 verifier = None
             if verifier is not None:
                 for take in takes:

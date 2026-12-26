@@ -5,13 +5,13 @@ import re
 
 from addons.math_addon import _int_to_words
 
-_SENTENCE_END = re.compile(r"(?<=[.!?\u2026])\s+")
+_SENTENCE_END = re.compile(r"(?<=[.:;!?\u2026])\s+")
 _DIGITS = re.compile(r"\d+")
 _VOWELS = set("aeiou\u0103\u00e2\u00ee")
 
 
 def split_sentences(text: str) -> list[str]:
-    """Split a line into sentences at . ! ? followed by whitespace."""
+    """Split text into sentences at . : ; ! ? followed by whitespace."""
     clean = " ".join(text.split())
     return [part.strip() for part in _SENTENCE_END.split(clean) if part.strip()]
 

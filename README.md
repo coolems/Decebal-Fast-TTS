@@ -5,10 +5,11 @@ There is **no voice selector** - the voice is the WAV file in `voices/voice.wav`
 
 ## What it does
 
-1. Reads a text file, one sentence per line (`test/text_sample.txt` by default).
+1. Reads a text file and splits it into sentences at `.` `:` `;` `!` `?` (`test/text_sample.txt` by default); empty parts are dropped.
 2. Derives a Supertonic voice style from `voices/voice.wav` (cached, rebuilt when the WAV changes).
-3. Synthesizes each line in Romanian and writes `line_01.wav`, `line_02.wav`, ...
+3. Synthesizes each sentence in Romanian and writes `line_01.wav`, `line_02.wav`, ...
    **in the same folder as the text file** (44.1 kHz, mono, PCM 16).
+   With `--no_split` the whole text is spoken into one `line_01.wav`.
 
 ## Requirements
 
@@ -43,7 +44,8 @@ Options:
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--text` | `test/text_sample.txt` | one sentence per line |
+| `--text` | `test/text_sample.txt` | text file, split into sentences at `.` `:` `;` `!` `?` |
+| `--no_split` | off | speak the whole text as one part -> one wav file |
 | `--voice` | `voices/voice.wav` | the reference recording |
 | `--outdir` | folder of `--text` | where `line_NN.wav` are written |
 | `--steps` | `10` | denoising steps: 5 fast, 12 highest quality |
@@ -53,6 +55,7 @@ Options:
 | `--verify` | off | run the Whisper ASR check (retries a bad take) |
 | `--adapt` | off | slow a sentence that is spoken too fast |
 | `--rebuild` | off | force a fresh style build |
+| `--verbose` | off | print the progress report; without it `speak.py` prints nothing |
 
 ## Math text
 
@@ -96,9 +99,10 @@ When a long fricative run precedes the gap as well (the "și" itself), the same 
 
 ## Natural pacing (sentence loop)
 
-`speak.py` does not synthesize a whole line in one pass. The line is split into
-sentences (at `.`, `!`, `?`), every sentence is synthesized on its own and the
-takes are joined with a 350 ms pause (`_PAUSE_KEEP_MS`).
+`speak.py` splits the text into sentences (at `.`, `:`, `;`, `!`, `?`) and writes
+one WAV per sentence; `--no_split` writes the whole text into one WAV instead.
+In both cases the sentence loop works sentence by sentence: every sentence is
+synthesized on its own and the takes are joined with a 350 ms pause (`_PAUSE_KEEP_MS`).
 
 - **Fixed seed.** Each sentence take is rendered after `np.random.seed(seed)`
   with seed = `--seed` (default 1000) + sentence index * 100, and +1000 per line.
