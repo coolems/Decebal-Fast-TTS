@@ -4,7 +4,7 @@ Verified against the installed packages in `.venv` and the upstream license text
 This is an inventory, not legal advice.
 
 ## This project's own code
-`engine.py`, `voice.py`, `speak.py`, `train_voice.py`, `text_utils.py`, `verify.py`,
+`engine.py`, `voice.py`, `speak.py`, `train_voice.py`, `text_utils.py`,
 `requirements.txt`, the docs and `test/text_sample.txt` written for Decebal-Fast-TTS:
 **MIT** (see `LICENSE`).
 
@@ -13,13 +13,19 @@ This is an inventory, not legal advice.
 | --- | --- | --- | --- | --- |
 | Supertonic 3 weights + preset voice JSONs | https://huggingface.co/Supertone/supertonic-3 | commit `724fb5abbf5502583fb520898d45929e62f02c0b` (the revision pinned by supertonic 1.3.1) | **BigScience OpenRAIL-M** | `model/LICENSE` ships with the weights. Every recipient of this repo gets a copy of that license, notices are preserved, and the OpenRAIL-M use restrictions (Attachment A) apply to the weights and to anything derived from them, including `voices/voice.style.json`. No model file was modified. |
 | SpeechBrain ECAPA-TDNN checkpoint | https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb | files as downloaded | **Apache-2.0** (HF card tag `license:apache-2.0`) | Trained on VoxCeleb, a research dataset - recheck its terms before redistributing the checkpoint further. |
-| Whisper medium for the ASR check | https://huggingface.co/Systran/faster-whisper-medium | as downloaded by faster-whisper 1.2.1 | **MIT** (OpenAI Whisper weights, CTranslate2 conversion) | Only used by `verify.py`; fetched to the Hugging Face cache on first use, not shipped in this repo. |
 
 ## Python packages
 | Package | Version | License |
 | --- | --- | --- |
 | supertonic | 1.3.1 | **MIT** (Supertone Inc., repo `supertone-oss-archive/supertonic-py`; the repo is archived, no upstream fixes) |
-| onnxruntime | 1.32.0 | MIT |
+| onnxruntime-gpu | 1.32.0 | MIT |
+| nvidia-cublas | 13.11.0.59 | NVIDIA proprietary (`LicenseRef-NVIDIA-Proprietary`) |
+| nvidia-cuda-nvrtc | 13.5.79 | NVIDIA proprietary (`LicenseRef-NVIDIA-Proprietary`) |
+| nvidia-cuda-runtime | 13.5.76 | NVIDIA proprietary (`LicenseRef-NVIDIA-Proprietary`) |
+| nvidia-cudnn-cu13 | 9.29.0.40 | NVIDIA proprietary (`LicenseRef-NVIDIA-Proprietary`) |
+| nvidia-cufft | 12.5.0.65 | NVIDIA proprietary (`LicenseRef-NVIDIA-Proprietary`) |
+| nvidia-curand | 10.4.5.76 | NVIDIA proprietary (`LicenseRef-NVIDIA-Proprietary`) |
+| nvidia-nvjitlink | 13.5.79 | NVIDIA proprietary (`LicenseRef-NVIDIA-Proprietary`) |
 | numpy | 2.5.5 | BSD-3-Clause |
 | soundfile | 0.14.0 | BSD-3-Clause |
 | huggingface-hub | 2.8.0 | Apache-2.0 |
@@ -31,10 +37,6 @@ This is an inventory, not legal advice.
 | onnx | 1.24.0 | Apache-2.0 |
 | onnx2torch | 1.5.15 | Apache-2.0 |
 | onnxslim | 0.1.101 | MIT (upstream `inisis/OnnxSlim`; the wheel metadata carries no license field) |
-| faster-whisper | 1.2.1 | MIT |
-| ctranslate2 | 4.9.5 | MIT |
-| tokenizers | 0.23.3 | Apache-2.0 |
-| av | 19.1.0 | BSD-3-Clause |
 | Python | 3.12.8 | PSF |
 
 ## Community code vendored in `vendor/voice-builder/`

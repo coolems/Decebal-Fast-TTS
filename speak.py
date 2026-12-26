@@ -5,58 +5,65 @@ WAV, named by number, written in the folder of the text file:
   test/line_01.wav, test/line_02.wav, ...
 Empty parts are dropped. With --no_split the whole text is spoken into one WAV
 file (line_01.wav).
+Every part runs through addons/math_addon.py, addons/text_conversion_addon.py
+and addons/filter_addon.py before synthesis.
 
-Every sentence is synthesized on its own with a fixed seed. Two optional steps
-are off by default: --adapt slows a sentence whose syllable rate is above the
-line's pace, --verify runs a Whisper check and retries a sentence when a word
-is repeated or missing. Sentences are joined with a 350 ms pause.
+Every sentence is synthesized on its own with a fixed seed. --adapt slows a
+sentence whose syllable rate is above the line's pace (off by default).
+Sentences are joined with a 350 ms pause. --gpu runs the synthesis on CUDA.
+Sentences are streamed: a sentence is sent to the synthesizer as soon as the
+parser yields it, while the wav of the previous sentence is being written.
 
 Run from the project folder:
   .venv\\Scripts\\python speak.py
 Silent by default; --verbose prints the progress report.
-Options: --steps 10 --speed 0.95 --seed 1000 --text test/text_sample.txt --outdir . --no_split --verify --adapt --rebuild --verbose
+Options: --steps 10 --speed 0.95 --seed 1000 --text test/text_sample.txt --outdir . --no_split --adapt --gpu --rebuild --verbose
 """
 from __future__ import annotations
 
 import argparse
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Iterator
 
 import soundfile as sf
 
+from addons.filter_addon import FilterAddon
 from addons.math_addon import MathAddon
+from addons.text_conversion_addon import TextConversionAddon
 from engine import DecebalTTS
-from text_utils import split_sentences
+from text_utils import iter_sentences
 from voice import STYLE_JSON, VOICE_WAV, build_style, resolve_style
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_TEXT = ROOT / "test" / "text_sample.txt"
 
 
-def read_parts(path: Path, no_split: bool) -> list[str]:
-    """Sentences of the whole text file, or the whole text with no_split; empty parts dropped."""
+def iter_parts(path: Path, no_split: bool) -> Iterator[str]:
+    """Yield the parts to speak as soon as they are parsed: sentences, or the whole text."""
     text = " ".join(path.read_text(encoding="utf-8").split())
     if not text:
-        return []
+        return
     if no_split:
-        return [text]
-    return [part.strip() for part in split_sentences(text) if part.strip()]
+        yield text
+        return
+    yield from iter_sentences(text)
+
+
+def _speak_part(engine: DecebalTTS, text: str, style, seed: int, adapt: bool):
+    """Worker thread: synthesize one part and snapshot its report."""
+    samples, duration = engine.speak(text, style, seed=seed, natural=True, adapt=adapt)
+    return samples, duration, list(engine.last_report)
 
 
 def print_report(report: list[dict], base_speed: float) -> None:
-    """One line per sentence: speed, rate, ASR verdict, retries."""
+    """One line per sentence: speed, rate, retries."""
     for index, item in enumerate(report, start=1):
         detail = f"speed {item['speed']:.3f}  {item['rate']:.2f} syll/s"
-        if item["wer"] is not None:
-            verdict = "ok" if not item["problems"] else "FAIL"
-            detail += f"  asr {verdict} wer {item['wer']:.2f}"
         if item["attempts"] > 1:
             detail += f"  takes {item['attempts']}"
-        if item["problems"]:
-            detail += "  " + ", ".join(item["problems"])
-        for problems in item.get("rejected", []):
-            detail += f"  rejected [{', '.join(problems)}]"
         if abs(item["speed"] - base_speed) < 1e-9:
             detail = detail.replace(f"speed {item['speed']:.3f}  ", "")
         print(f"  sentence {index:02d}: {detail}  | {item['text'][:52]}")
@@ -73,8 +80,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--silence", type=float, default=0.3, help="silence between chunks, seconds")
     parser.add_argument("--seed", type=int, default=1000,
                         help="base seed: line N starts at seed + (N-1)*1000, sentences +100 each")
-    parser.add_argument("--verify", action="store_true", help="run the Whisper ASR check")
     parser.add_argument("--adapt", action="store_true", help="slow sentences that are spoken too fast")
+    parser.add_argument("--gpu", action="store_true", help="run the synthesis on the GPU (CUDA)")
     parser.add_argument("--no_split", action="store_true",
                         help="speak the whole text as one part -> one wav file")
     parser.add_argument("--rebuild", action="store_true", help="force a fresh style build")
@@ -88,7 +95,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"missing voice file: {args.voice}", file=sys.stderr)
         return 2
 
-    engine = DecebalTTS(total_steps=args.steps, speed=args.speed, silence_duration=args.silence)
+    engine = DecebalTTS(total_steps=args.steps, speed=args.speed, silence_duration=args.silence,
+                        gpu=args.gpu)
     if args.rebuild:
         report = build_style(engine, reference=args.voice, output=STYLE_JSON, mode="fast")
         if args.verbose:
@@ -96,31 +104,44 @@ def main(argv: list[str] | None = None) -> int:
     style = resolve_style(engine, reference=args.voice, style_path=STYLE_JSON, verbose=args.verbose)
 
     addon = MathAddon()
+    text_conversion = TextConversionAddon()
+    text_filter = FilterAddon()
     outdir = args.outdir or args.text.parent
     outdir.mkdir(parents=True, exist_ok=True)
-    parts = read_parts(args.text, args.no_split)
-    if not parts:
-        print(f"no text to speak in {args.text}", file=sys.stderr)
-        return 2
     if args.verbose:
-        print(f"voice: {args.voice.name}   parts: {len(parts)}   steps={args.steps} speed={args.speed} "
-              f"seed={args.seed} verify={args.verify} adapt={args.adapt} no_split={args.no_split}")
+        print(f"voice: {args.voice.name}   steps={args.steps} speed={args.speed} "
+              f"seed={args.seed} adapt={args.adapt} gpu={args.gpu} no_split={args.no_split}")
 
-    for number, part in enumerate(parts, start=1):
-        started = time.perf_counter()
-        part = addon.transform(part)
-        samples, duration = engine.speak(
-            part, style, seed=args.seed + (number - 1) * 1000, natural=True,
-            verify=args.verify, adapt=args.adapt, verbose=args.verbose,
-        )
+    def finish(number: int, future, started: float) -> None:
+        samples, duration, report = future.result()
         destination = outdir / f"line_{number:02d}.wav"
         sf.write(destination, samples, engine.sample_rate, subtype="PCM_16")
         if args.verbose:
-            print_report(engine.last_report, args.speed)
+            print_report(report, args.speed)
             print(f"line {number:02d}: {duration:.2f}s audio in {time.perf_counter() - started:.1f}s "
                   f"-> {destination.name}")
+
+    # Streaming: each sentence goes to the worker as soon as the parser yields it
+    # and the wav of the previous one is written while the next one is synthesized.
+    count = 0
+    pending = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for number, part in enumerate(iter_parts(args.text, args.no_split), start=1):
+            text = text_filter.transform(text_conversion.transform(addon.transform(part)))
+            future = pool.submit(_speak_part, engine, text, style,
+                                 args.seed + (number - 1) * 1000, args.adapt)
+            if pending is not None:
+                finish(*pending)
+            pending = (number, future, time.perf_counter())
+            count = number
+        if pending is not None:
+            finish(*pending)
+
+    if count == 0:
+        print(f"no text to speak in {args.text}", file=sys.stderr)
+        return 2
     if args.verbose:
-        print(f"done: {len(parts)} wav files at {outdir}")
+        print(f"done: {count} wav files at {outdir}")
     return 0
 
 

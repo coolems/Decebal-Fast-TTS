@@ -10,14 +10,16 @@ There is **no voice selector** - the voice is the WAV file in `voices/voice.wav`
 3. Synthesizes each sentence in Romanian and writes `line_01.wav`, `line_02.wav`, ...
    **in the same folder as the text file** (44.1 kHz, mono, PCM 16).
    With `--no_split` the whole text is spoken into one `line_01.wav`.
+4. Sentences are streamed: the parser yields a sentence as soon as its terminator is
+   seen and it is handed to the synthesizer at once; the wav of the previous sentence
+   is written while the next sentence is being synthesized (one worker thread).
 
 ## Requirements
 
-- Python 3.12 (3.11+ works), CPU only - no GPU needed.
+- Python 3.12 (3.11+ works). CPU works out of the box; `--gpu` needs an NVIDIA GPU
+  and the CUDA build of ONNX Runtime (see GPU below).
 - **Git LFS**: the model weights and voice recordings are LFS objects.
 - ~1 GB free disk (weights ~392 MB, speaker checkpoint ~89 MB, venv ~1.2 GB).
-- `faster-whisper` (in requirements.txt) for the ASR check; its Whisper medium model
-  (~1.5 GB) is downloaded on first use unless already in the Hugging Face cache.
 
 ## Install
 
@@ -52,10 +54,33 @@ Options:
 | `--speed` | `0.95` | 0.7 slow - 2.0 fast (base speed of the sentence loop) |
 | `--silence` | `0.3` | single-pass path only (voice probes); the sentence loop joins with 350 ms |
 | `--seed` | `1000` | base seed: line N starts at seed + (N-1)*1000, each sentence +100 |
-| `--verify` | off | run the Whisper ASR check (retries a bad take) |
 | `--adapt` | off | slow a sentence that is spoken too fast |
+| `--gpu` | off | run the synthesis on the GPU (CUDAExecutionProvider) |
 | `--rebuild` | off | force a fresh style build |
 | `--verbose` | off | print the progress report; without it `speak.py` prints nothing |
+
+## GPU
+
+`--gpu` points the Supertonic ONNX sessions at CUDA (`CUDAExecutionProvider`, with the
+CPU provider kept as a fallback). It needs the `onnxruntime-gpu` package, which replaces
+`onnxruntime` - both install the same `onnxruntime` module, so keep only one of them:
+
+```bat
+.venv\Scripts\python -m pip uninstall -y onnxruntime
+.venv\Scripts\python -m pip install "onnxruntime-gpu[cuda,cudnn]>=1.27"
+```
+
+The `[cuda,cudnn]` extra brings the NVIDIA CUDA/cuDNN DLLs as pip packages (CUDA 13
+for onnxruntime-gpu 1.27+); `onnxruntime.preload_dlls()` loads them at startup before
+the sessions are created. Without `--gpu` the CPU provider is used, exactly as before.
+
+`engine.py` builds the four CUDA sessions itself with `cudnn_conv_algo_search=DEFAULT`.
+The ONNX Runtime default (EXHAUSTIVE) picks a depthwise-conv kernel that is 3.5x slower
+on this model: 480 -> 137 ms per denoising step (a 17 s sentence: 6.2 s -> 1.9 s).
+The 16-sentence sample takes 50.8 s on CPU and 34.7 s with `--gpu`.
+A CUDA graph capture brings one step to 16 ms, but ORT 1.32 keeps a single graph per
+session and a new shape needs a fresh capture (~0.7 s) plus a new session (~0.6 s), so
+it does not pay off when every sentence has its own shape; it is not used.
 
 ## Math text
 
@@ -85,6 +110,29 @@ Any other number is read as a number word (27 -> "douăzeci și șapte"). A bloc
 whose numbers have a leading zero (`07.12`) is a code, not a formula: its
 numbers are read digit by digit and the symbols stay as written.
 
+## Text conversion
+
+`addons/text_conversion_addon.py` replaces known written forms with the words the
+voice should say. Current candidate:
+
+    etc.  ->  ecetera
+
+The match is whole-word and case-insensitive; a leading capital is kept
+(`Etc.` -> `Ecetera`). Add new candidates to `_REPLACEMENTS` in the module.
+`speak.py` applies it after `MathAddon` and before `FilterAddon`.
+
+## Character filter
+
+Supertonic rejects characters its unicode indexer does not know: a Romanian text with
+„ ” or a bullet fails inside synthesize() with
+`ValueError: Found 1 unsupported character(s): ['„']`.
+`addons/filter_addon.py` keeps what a keyboard can type - a-z A-Z, digits, ASCII
+punctuation, Romanian diacritics ă â î ș ț (and the cedilla forms ş ţ) and
+whitespace - and drops everything else. `speak.py` runs every part through
+`FilterAddon` after `MathAddon` and `TextConversionAddon`:
+
+    un fel de „carte de vizită”  ->  un fel de carte de vizită
+
 ## Pauses in compound numbers
 
 Supertonic leaves a 30-100 ms dip around "și" inside numbers ("douăzeci ... și ... patru").
@@ -108,17 +156,6 @@ synthesized on its own and the takes are joined with a 350 ms pause (`_PAUSE_KEE
   with seed = `--seed` (default 1000) + sentence index * 100, and +1000 per line.
   Supertonic's sampler is noisy and an unseeded take can restart a word
   ("res ... respectului"); the fixed seed makes a good take repeatable.
-- **ASR check (`verify.py`).** Every take is transcribed with faster-whisper
-  medium (Romanian, CUDA when present) and aligned with the sentence text. A
-  take is rejected when a word is repeated (an inserted token that repeats a
-  neighbour, or an adjacent duplicate) or the word error rate is above
-  `MAX_WER` (12 %); the sentence is then re-synthesized with seed + 1, up to 3
-  takes. A whole-sentence transcript can fold a doubled phrase into one word,
-  so the take is also scanned in 2.8 s clips (1.4 s hop, word timestamps): an
-  adjacent repeated phrase of up to 3 words ("mod liber, mod liber") rejects
-  the take too. The check is off by default; `--verify` switches it on. The Whisper model
-  (~1.5 GB) is downloaded on first use unless it is already in the Hugging
-  Face cache.
 - **Adaptive speed.** The syllable rate is measured per sentence (vowels of the
   text, digits read as numbers, divided by the trimmed take length). A sentence
   above min(1.08 * the line's median rate, 6.0 syllables/s) is re-synthesized
@@ -136,10 +173,10 @@ keeps the single synthesize() call used by the voice.py probes.
 speak.py            entry point: voice.wav + text file -> line_NN.wav
 engine.py           Supertonic 3 runtime + sentence loop (model/, lang="ro")
 text_utils.py       sentence split + Romanian syllable count
-verify.py           faster-whisper ASR check (repeat / WER, short-clip scan)
 voice.py            voice.wav -> Supertonic style JSON (ECAPA identity match)
 train_voice.py      gradient voice clone (slow, closer match)
 addons/math_addon.py  math blocks -> spoken Romanian (applied by speak.py)
+addons/text_conversion_addon.py  written forms -> spoken words (applied by speak.py)
 requirements.txt    pinned dependencies
 model/              Supertonic 3 ONNX weights + LICENSE (OpenRAIL-M) + preset styles
 models/             SpeechBrain ECAPA checkpoint (Apache-2.0)

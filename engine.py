@@ -5,12 +5,12 @@ turned into a style object by voice.py. This module only runs the model.
 
 speak(..., natural=True) is the sentence loop used by speak.py: every sentence
 is synthesized with a fixed seed, slowed down when its syllable rate is above
-the line's pace, checked by ASR (verify.py) and joined with a 350 ms pause.
+the line's pace, and joined with a 350 ms pause.
 natural=False keeps the single-pass call used by the voice.py probes.
+DecebalTTS(gpu=True) runs the ONNX sessions on CUDA instead of the CPU.
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -46,7 +46,6 @@ _RATE_LIMIT = 6.0          # syllables/s above this is too fast, whatever the me
 _RATE_MEDIAN_FACTOR = 1.08 # ...or this much faster than the line's median
 _RATE_TARGET = 0.97        # slowed sentences aim just below the limit
 _MIN_SPEED = 0.70
-_VERIFY_ATTEMPTS = 3
 _TRIM_MARGIN_MS = 15.0
 _EDGE_FADE_MS = 5.0
 
@@ -147,12 +146,51 @@ def _trim_silence(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     return out
 
 
+def _use_gpu() -> list:
+    """Check CUDA, preload the nvidia DLLs and return the provider list for the sessions.
+
+    cuDNN is put on its heuristic search (cudnn_conv_algo_search=DEFAULT): the
+    EXHAUSTIVE default picks a depthwise-conv kernel that is 3.5x slower on this
+    model (480 -> 137 ms per denoising step, measured on the RTX 5090).
+    """
+    import onnxruntime as ort
+
+    if "CUDAExecutionProvider" not in ort.get_available_providers():
+        raise RuntimeError(
+            "--gpu needs the onnxruntime-gpu package: CUDAExecutionProvider is not available"
+        )
+    preload = getattr(ort, "preload_dlls", None)
+    if preload is not None:
+        preload()
+    return [("CUDAExecutionProvider", {"cudnn_conv_algo_search": "DEFAULT"}), "CPUExecutionProvider"]
+
+
+def _cuda_sessions(providers: list) -> tuple:
+    """The four supertonic ONNX sessions on CUDA (replaces the CPU ones TTS builds)."""
+    import onnxruntime as ort
+    from supertonic.config import (DP_ONNX_REL_PATH, TEXT_ENC_ONNX_REL_PATH,
+                                   VECTOR_EST_ONNX_REL_PATH, VOCODER_ONNX_REL_PATH)
+
+    opts = ort.SessionOptions()
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    paths = (DP_ONNX_REL_PATH, TEXT_ENC_ONNX_REL_PATH, VECTOR_EST_ONNX_REL_PATH, VOCODER_ONNX_REL_PATH)
+    return tuple(ort.InferenceSession(str(MODEL_DIR / rel), sess_options=opts, providers=providers)
+                 for rel in paths)
+
+
 class DecebalTTS:
     """Supertonic-3 (ONNX, local) driven by one custom voice style."""
 
     def __init__(self, total_steps: int = 10, speed: float = 1.0, silence_duration: float = 0.3,
-                 tighten_gaps: bool = True):
+                 tighten_gaps: bool = True, gpu: bool = False):
+        providers = _use_gpu() if gpu else None
         self.engine = TTS(model="supertonic-3", model_dir=MODEL_DIR, auto_download=False)
+        if providers is not None:
+            model = self.engine.model
+            (model.dp_ort, model.text_enc_ort,
+             model.vector_est_ort, model.vocoder_ort) = _cuda_sessions(providers)
+        self.gpu = gpu
         self.sample_rate = self.engine.sample_rate
         self.total_steps = total_steps
         self.speed = speed
@@ -180,17 +218,16 @@ class DecebalTTS:
         return _trim_silence(samples, self.sample_rate)
 
     def speak(self, text: str, style: Style, steps: int | None = None, *, natural: bool = False,
-              seed: int | None = None, verify: bool = False, adapt: bool = False,
-              verbose: bool = False
+              seed: int | None = None, adapt: bool = False
               ) -> tuple[np.ndarray, float]:
         """Synthesize one Romanian string. Returns (float32 mono samples, seconds).
 
-        natural=True: per-sentence loop with fixed seeds, optional speed
-        adaptation (adapt) and ASR verification (verify). natural=False: one
-        synthesize() call for the whole text (voice.py probes).
+        natural=True: per-sentence loop with fixed seeds and optional speed
+        adaptation (adapt). natural=False: one synthesize() call for the whole
+        text (voice.py probes).
         """
         if natural:
-            return self._speak_natural(text, style, steps, seed, verify, adapt, verbose)
+            return self._speak_natural(text, style, steps, seed, adapt)
         wav, _ = self.engine.synthesize(
             text=text,
             voice_style=style,
@@ -206,7 +243,7 @@ class DecebalTTS:
 
 
     def _speak_natural(self, text: str, style: Style, steps: int | None, seed: int | None,
-                       verify: bool, adapt: bool, verbose: bool = False) -> tuple[np.ndarray, float]:
+                       adapt: bool) -> tuple[np.ndarray, float]:
         sentences = split_sentences(text)
         if not sentences:
             raise ValueError("no text to speak")
@@ -219,8 +256,6 @@ class DecebalTTS:
                 "speed": self.speed,
                 "syllables": count_syllables(sentence),
                 "attempts": 1,
-                "wer": None,
-                "problems": [],
             }
             take["samples"] = self._synth_sentence(sentence, style, steps, take["seed"], self.speed)
             take["rate"] = take["syllables"] / (len(take["samples"]) / self.sample_rate)
@@ -228,18 +263,6 @@ class DecebalTTS:
 
         if adapt:
             self._adapt_speed(takes, style, steps)
-
-        if verify:
-            try:
-                from verify import check_transcript, get_verifier
-                verifier = get_verifier()
-            except Exception as exc:  # noqa: BLE001 - whisper is optional
-                if verbose:
-                    print(f"warning: ASR check skipped: {exc}", file=sys.stderr)
-                verifier = None
-            if verifier is not None:
-                for take in takes:
-                    self._verify_take(take, style, steps, verifier, check_transcript)
 
         pieces = []
         pad = np.zeros(int(self.sample_rate * _PAUSE_KEEP_MS / 1000.0), dtype=np.float32)
@@ -252,8 +275,7 @@ class DecebalTTS:
         self.last_report = [
             {"text": t["text"], "speed": t["speed"], "rate": round(t["rate"], 2),
              "seconds": round(len(t["samples"]) / self.sample_rate, 2),
-             "attempts": t["attempts"], "wer": t["wer"], "problems": t["problems"],
-             "rejected": t.get("rejected", [])}
+             "attempts": t["attempts"]}
             for t in takes
         ]
         return out, len(out) / self.sample_rate
@@ -277,30 +299,3 @@ class DecebalTTS:
                 take["attempts"] += 1
                 if take["rate"] <= limit:
                     break
-
-    def _verify_take(self, take: dict, style: Style, steps: int | None, verifier,
-                     check_transcript) -> None:
-        """ASR-check one take; on a repeat or too many errors retry with the next seed."""
-        best = None
-        rejected = []
-        for attempt in range(_VERIFY_ATTEMPTS):
-            if attempt:
-                samples = self._synth_sentence(take["text"], style, steps,
-                                               take["seed"] + attempt, take["speed"])
-                take["samples"] = samples
-                take["attempts"] += 1
-                take["rate"] = take["syllables"] / (len(samples) / self.sample_rate)
-            heard = verifier.transcribe(take["samples"], self.sample_rate)
-            ok, wer, problems = check_transcript(take["text"], heard)
-            if ok:
-                problems = problems + verifier.repeats(take["samples"], self.sample_rate, take["text"])
-                ok = not problems
-            if not ok:
-                rejected.append(problems)
-            score = (0, wer, len(problems)) if ok else (1, len(problems), wer)
-            if best is None or score < best[0]:
-                best = (score, take["samples"], take["rate"], wer, problems)
-            if ok:
-                break
-        take["samples"], take["rate"], take["wer"], take["problems"] = best[1], best[2], best[3], best[4]
-        take["rejected"] = rejected
