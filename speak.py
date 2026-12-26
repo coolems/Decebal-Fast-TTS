@@ -3,15 +3,15 @@
 One WAV per line, named by line number, written in the folder of the text file:
   test/line_01.wav, test/line_02.wav, ...
 
-Every line is synthesized sentence by sentence: a fixed seed per sentence, a
-slow-down when a sentence's syllable rate is above the line's pace (--no-adapt
-switches it off) and a Whisper check that retries a sentence when a word is
-repeated or missing (--no-verify switches it off). Sentences are joined with a
-350 ms pause.
+Every line is synthesized sentence by sentence with a fixed seed per sentence.
+Two optional steps are off by default: --adapt slows a sentence whose syllable
+rate is above the line's pace, --verify runs a Whisper check and retries a
+sentence when a word is repeated or missing. Sentences are joined with a 350 ms
+pause.
 
 Run from the project folder:
   .venv\\Scripts\\python speak.py
-Options: --steps 10 --speed 0.95 --seed 1000 --text test/text_sample.txt --outdir . --rebuild
+Options: --steps 10 --speed 0.95 --seed 1000 --text test/text_sample.txt --outdir . --verify --adapt --rebuild
 """
 from __future__ import annotations
 
@@ -65,8 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--silence", type=float, default=0.3, help="silence between chunks, seconds")
     parser.add_argument("--seed", type=int, default=1000,
                         help="base seed: line N starts at seed + (N-1)*1000, sentences +100 each")
-    parser.add_argument("--no-verify", action="store_true", help="skip the Whisper check")
-    parser.add_argument("--no-adapt", action="store_true", help="skip the per-sentence speed adaptation")
+    parser.add_argument("--verify", action="store_true", help="run the Whisper ASR check")
+    parser.add_argument("--adapt", action="store_true", help="slow sentences that are spoken too fast")
     parser.add_argument("--rebuild", action="store_true", help="force a fresh style build")
     args = parser.parse_args(argv)
 
@@ -88,14 +88,14 @@ def main(argv: list[str] | None = None) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     lines = read_lines(args.text)
     print(f"voice: {args.voice.name}   lines: {len(lines)}   steps={args.steps} speed={args.speed} "
-          f"seed={args.seed} verify={not args.no_verify} adapt={not args.no_adapt}")
+          f"seed={args.seed} verify={args.verify} adapt={args.adapt}")
 
     for number, line in enumerate(lines, start=1):
         started = time.perf_counter()
         line = addon.transform(line)
         samples, duration = engine.speak(
             line, style, seed=args.seed + (number - 1) * 1000, natural=True,
-            verify=not args.no_verify, adapt=not args.no_adapt,
+            verify=args.verify, adapt=args.adapt,
         )
         destination = outdir / f"line_{number:02d}.wav"
         sf.write(destination, samples, engine.sample_rate, subtype="PCM_16")

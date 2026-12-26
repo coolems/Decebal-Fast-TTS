@@ -50,8 +50,8 @@ Options:
 | `--speed` | `0.95` | 0.7 slow - 2.0 fast (base speed of the sentence loop) |
 | `--silence` | `0.3` | single-pass path only (voice probes); the sentence loop joins with 350 ms |
 | `--seed` | `1000` | base seed: line N starts at seed + (N-1)*1000, each sentence +100 |
-| `--no-verify` | off | skip the Whisper ASR check |
-| `--no-adapt` | off | skip the per-sentence speed adaptation |
+| `--verify` | off | run the Whisper ASR check (retries a bad take) |
+| `--adapt` | off | slow a sentence that is spoken too fast |
 | `--rebuild` | off | force a fresh style build |
 
 ## Math text
@@ -67,7 +67,20 @@ operator) become Romanian words; the rest of the line is left untouched:
 deschisă / paranteză închisă, `^` la puterea, `%` procente, `<` mai mic,
 `>` mai mare. Numbers up to 999999 are written as words (21000 -> "douăzeci
 și una de mii"); a decimal point is read `punct` (3.14 -> "trei punct
-paisprezece"). A block with a number above 999999 is left as written.
+paisprezece"); a number above 999999 is read digit by digit.
+
+Numbers outside a math block are spelled out too. Every digit is read on its
+own when the number has a leading zero (`0001` -> "zero zero zero unu"), is
+above 999999, is attached to letters (`RO51` -> "RO cinci unu") or belongs to
+a group of numbers:
+
+    RO51 INGB 0001 0000 0001 8827  ->  RO cinci unu INGB zero zero zero unu
+                                       zero zero zero zero zero zero zero unu
+                                       opt opt doi șapte
+
+Any other number is read as a number word (27 -> "douăzeci și șapte"). A block
+whose numbers have a leading zero (`07.12`) is a code, not a formula: its
+numbers are read digit by digit and the symbols stay as written.
 
 ## Pauses in compound numbers
 
@@ -99,13 +112,13 @@ takes are joined with a 350 ms pause (`_PAUSE_KEEP_MS`).
   takes. A whole-sentence transcript can fold a doubled phrase into one word,
   so the take is also scanned in 2.8 s clips (1.4 s hop, word timestamps): an
   adjacent repeated phrase of up to 3 words ("mod liber, mod liber") rejects
-  the take too. `--no-verify` switches the check off. The Whisper model
+  the take too. The check is off by default; `--verify` switches it on. The Whisper model
   (~1.5 GB) is downloaded on first use unless it is already in the Hugging
   Face cache.
 - **Adaptive speed.** The syllable rate is measured per sentence (vowels of the
   text, digits read as numbers, divided by the trimmed take length). A sentence
   above min(1.08 * the line's median rate, 6.0 syllables/s) is re-synthesized
-  with speed * target / rate (never below 0.70). `--no-adapt` switches it off.
+  with speed * target / rate (never below 0.70). Off by default; `--adapt` switches it on.
 - **Pause cap.** `_tighten_gaps` cuts any gap of 800 ms or more (`_PAUSE_MIN_MS`)
   down to 350 ms, so a long model pause cannot stay a 1.5 s hole. Sentence
   edges are trimmed (15 ms margin, 5 ms fade) before the join.

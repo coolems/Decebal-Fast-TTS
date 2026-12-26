@@ -10,7 +10,16 @@ A math block is a run of numbers, operators + - * / ^ % = < > and parentheses
 ( ), with only spaces between them, holding at least one number and at least
 one operator. Numbers are read as Romanian words (0-999999, e.g. 21000 ->
 "douăzeci și una de mii"); a decimal point is read "punct" (3.14 -> "trei punct
-paisprezece"). A block containing a number above 999999 is left untouched.
+paisprezece"); a number above 999999 is read digit by digit.
+
+Numbers outside a math block are spelled out too. Every digit is read on its
+own when the number has a leading zero (0001 -> "zero zero zero unu"), is above
+999999, is attached to letters (RO51 -> "RO cinci unu"), or belongs to a group
+of numbers ("0001 0000 0001 8827" -> "zero zero zero unu zero zero zero zero
+zero zero zero unu opt opt doi șapte"). Any other number is read as a normal
+number word (27 -> "douăzeci și șapte"). A block with a leading-zero number
+(07.12) is a code, not a formula: its numbers are read digit by digit and the
+symbols stay as written.
 """
 from __future__ import annotations
 
@@ -119,11 +128,31 @@ def _number_to_words(token: str) -> str | None:
     return f"{_int_to_words(int(whole))} punct {fraction_words}"
 
 
+def _digits_to_words(token: str) -> str:
+    """Read every digit on its own: 0001 -> zero zero zero unu, 07.12 -> zero șapte punct unu doi."""
+    whole, dot, fraction = token.partition(".")
+    words = " ".join(_DIGITS[int(digit)] for digit in whole)
+    if dot:
+        words += " punct " + " ".join(_DIGITS[int(digit)] for digit in fraction)
+    return words
+
+
+def _leading_zero(token: str) -> bool:
+    """True for a zero-padded number like 0001 or 07.12."""
+    whole = token.partition(".")[0]
+    return len(whole) > 1 and whole[0] == "0"
+
+
+def _needs_digits(token: str) -> bool:
+    """True when a number cannot be read as a cardinal: leading zero or above 999999."""
+    return _leading_zero(token) or int(token.partition(".")[0]) > _MAX_NUMBER
+
+
 class MathAddon:
-    """Turn the math blocks of a text line into spoken Romanian."""
+    """Turn the math blocks and number groups of a text line into spoken Romanian."""
 
     def transform(self, text: str) -> str:
-        """Return text with every math block rewritten in words."""
+        """Return text with every math block and number group rewritten in words."""
         tokens = list(_TOKEN.finditer(text))
         pieces: list[str] = []
         cursor = 0
@@ -134,6 +163,8 @@ class MathAddon:
                 last += 1
             block = tokens[index:last + 1]
             words = self._block_words(block)
+            if words is None:
+                words = self._number_group_words(block, text)
             if words is not None:
                 start, stop = block[0].start(), block[-1].end()
                 if start > 0 and text[start - 1].isalnum():
@@ -154,13 +185,32 @@ class MathAddon:
             return None
         if not any(token in _OPERATORS for token in tokens):
             return None
+        if any(token not in _OPERATORS and _leading_zero(token) for token in tokens):
+            return None  # 07.12, 0001 ... a code block, not a formula
         words: list[str] = []
         for token in tokens:
             if token in _OPERATORS:
                 words.append(_OPERATORS[token])
+            elif _needs_digits(token):
+                words.append(_digits_to_words(token))
             else:
                 converted = _number_to_words(token)
                 if converted is None:
                     return None
                 words.append(converted)
+        return " ".join(words)
+
+    @staticmethod
+    def _number_group_words(block: list[re.Match[str]], text: str) -> str | None:
+        """Words for a block that is not a math block: code digits or a cardinal number."""
+        tokens = [match.group() for match in block]
+        if not any(token[0].isdigit() for token in tokens):
+            return None
+        has_operator = any(token in _OPERATORS for token in tokens)
+        start, stop = block[0].start(), block[-1].end()
+        attached = (start > 0 and text[start - 1].isalnum()) or (stop < len(text) and text[stop].isalnum())
+        code = has_operator or len(tokens) > 1 or attached or any(_needs_digits(token) for token in tokens)
+        if not code:
+            return _number_to_words(tokens[0])
+        words = [token if token in _OPERATORS else _digits_to_words(token) for token in tokens]
         return " ".join(words)
