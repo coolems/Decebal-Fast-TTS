@@ -3,7 +3,9 @@
 Rewrites abbreviations and other written forms into the plain words the TTS
 should say. Candidates live in _REPLACEMENTS (written form -> spoken text):
 
-    etc.  ->  ecetera
+    etc.      ->  ecetera
+    cutie     ->  cutíe     (stress on i)
+    demonstra ->  démonstra (stress on de)
 
 Only whole candidates are replaced, so a word that merely contains the letters
 is left alone. The match is case-insensitive and keeps a leading capital.
@@ -15,6 +17,8 @@ import re
 # Written form (lowercase key) -> spoken text. Add new candidates here.
 _REPLACEMENTS = {
     "etc.": "ecetera.",
+    "cutie": "cutíe",
+    "demonstra": "démonstra",
 }
 
 _PATTERN = re.compile(

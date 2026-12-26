@@ -113,9 +113,11 @@ numbers are read digit by digit and the symbols stay as written.
 ## Text conversion
 
 `addons/text_conversion_addon.py` replaces known written forms with the words the
-voice should say. Current candidate:
+voice should say. Current candidates:
 
     etc.  ->  ecetera
+    cutie ->  cutíe   (stress on i)
+    demonstra ->  démonstra   (stress on de)
 
 The match is whole-word and case-insensitive; a leading capital is kept
 (`Etc.` -> `Ecetera`). Add new candidates to `_REPLACEMENTS` in the module.
@@ -127,8 +129,8 @@ Supertonic rejects characters its unicode indexer does not know: a Romanian text
 „ ” or a bullet fails inside synthesize() with
 `ValueError: Found 1 unsupported character(s): ['„']`.
 `addons/filter_addon.py` keeps what a keyboard can type - a-z A-Z, digits, ASCII
-punctuation, Romanian diacritics ă â î ș ț (and the cedilla forms ş ţ) and
-whitespace - and drops everything else. `speak.py` runs every part through
+punctuation, Romanian diacritics ă â î ș ț (and the cedilla forms ş ţ), the accented í Í é É
+used by text_conversion_addon, and whitespace - and drops everything else. `speak.py` runs every part through
 `FilterAddon` after `MathAddon` and `TextConversionAddon`:
 
     un fel de „carte de vizită”  ->  un fel de carte de vizită
