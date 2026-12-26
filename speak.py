@@ -33,9 +33,9 @@ import soundfile as sf
 from addons.filter_addon import FilterAddon
 from addons.math_addon import MathAddon
 from addons.text_conversion_addon import TextConversionAddon
-from engine import DecebalTTS
-from text_utils import iter_sentences
-from voice import STYLE_JSON, VOICE_WAV, build_style, resolve_style
+from core.engine import DecebalTTS
+from core.text_utils import iter_sentences
+from core.voice import STYLE_JSON, VOICE_WAV, build_style, resolve_style
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_TEXT = ROOT / "test" / "text_sample.txt"

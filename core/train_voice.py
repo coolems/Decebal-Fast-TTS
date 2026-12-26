@@ -1,30 +1,47 @@
 """Gradient voice clone: voices/voice.wav -> Supertonic-3 style JSON.
 
-Uses the vendored MIT voice-builder optimizer (vendor/voice-builder/core).
+Uses the vendored MIT voice-builder optimizer (vendor/voice-builder/core), loaded
+as the package voice_builder_core so it does not clash with this core/ package.
 Only style_ttl is trained; style_dp stays frozen and every model weight is frozen.
 CPU cost is roughly 5s per step on a desktop CPU, so start with a small --steps value.
 
 Run from the project folder:
-  .venv\\Scripts\\python train_voice.py --steps 60
-  .venv\\Scripts\\python train_voice.py --steps 200 --reference-text voices/voice.txt
+  .venv\\Scripts\\python core\\train_voice.py --steps 60
+  .venv\\Scripts\\python core\\train_voice.py --steps 200 --reference-text voices/voice.txt
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
 from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / "vendor" / "voice-builder"))
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-from core.losses import LossWeights  # noqa: E402
-from core.optimizer import optimize_style  # noqa: E402
 
-from engine import MODEL_DIR  # noqa: E402
-from voice import VOICE_WAV, nearest_preset, similarity_for_reference, stamp_style  # noqa: E402
+def _load_vendor_core():
+    """Load vendor/voice-builder/core as voice_builder_core (the name core belongs to this package)."""
+    vendor = ROOT / "vendor" / "voice-builder" / "core"
+    spec = importlib.util.spec_from_file_location(
+        "voice_builder_core", vendor / "__init__.py", submodule_search_locations=[str(vendor)])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["voice_builder_core"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_load_vendor_core()
+
+from voice_builder_core.losses import LossWeights  # noqa: E402
+from voice_builder_core.optimizer import optimize_style  # noqa: E402
+
+from core.engine import MODEL_DIR  # noqa: E402
+from core.voice import VOICE_WAV, nearest_preset, similarity_for_reference, stamp_style  # noqa: E402
 
 DEFAULT_OUTPUT = ROOT / "voices" / "voice.style.json"
 

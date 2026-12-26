@@ -19,11 +19,11 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-ROOT = Path(__file__).resolve().parent
-MODEL_DIR = ROOT / "model"
+ROOT = Path(__file__).resolve().parent.parent
+MODEL_DIR = ROOT / "models" / "supertonic-3"
 VOICE_WAV = ROOT / "voices" / "voice.wav"
 STYLE_JSON = ROOT / "voices" / "voice.style.json"
-ECAPA_DIR = ROOT / "models" / "speechbrain-spkrec-ecapa-voxceleb"
+ECAPA_DIR = ROOT / "models" / "speechbrain-ecapa"
 EMBED_SR = 16_000
 PROBE_TEXT = "Bună ziua, mă numesc Decebal și locuiesc în București."
 TTL_DIMS = (1, 50, 256)
@@ -70,7 +70,7 @@ def resample(samples: np.ndarray, source_sr: int, target_sr: int) -> np.ndarray:
 
 
 class SpeakerEmbedder:
-    """SpeechBrain ECAPA-TDNN speaker embedding, downloaded once into models/."""
+    """SpeechBrain ECAPA-TDNN speaker embedding, downloaded once into models/speechbrain-ecapa/."""
 
     def __init__(self) -> None:
         try:
@@ -221,7 +221,7 @@ def build_style(engine, reference: Path = VOICE_WAV, output: Path = STYLE_JSON,
 
 def similarity_for_reference(reference: Path, ttl: np.ndarray, dp: np.ndarray, steps: int = 8) -> float:
     """ECAPA cosine similarity between the reference WAV and this style's voice."""
-    from engine import DecebalTTS
+    from core.engine import DecebalTTS
 
     engine = DecebalTTS(total_steps=steps)
     embedder = _get_embedder()
@@ -250,7 +250,7 @@ def stamp_style(path: Path, reference: Path, algorithm: str, extra: dict | None 
 
 def nearest_preset(reference: Path = VOICE_WAV, probe_steps: int = 6):
     """Preset JSON whose synthesized voice is closest to the reference recording."""
-    from engine import DecebalTTS
+    from core.engine import DecebalTTS
 
     engine = DecebalTTS(total_steps=probe_steps)
     embedder = _get_embedder()

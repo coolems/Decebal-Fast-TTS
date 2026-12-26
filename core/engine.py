@@ -8,6 +8,7 @@ is synthesized with a fixed seed, slowed down when its syllable rate is above
 the line's pace, and joined with a 350 ms pause.
 natural=False keeps the single-pass call used by the voice.py probes.
 DecebalTTS(gpu=True) runs the ONNX sessions on CUDA instead of the CPU.
+Gaps touching the [ʃ] of "și" are tightened by _tighten_si_gaps.
 """
 from __future__ import annotations
 
@@ -17,27 +18,10 @@ import numpy as np
 from supertonic import TTS
 from supertonic.core import Style
 
-from text_utils import count_syllables, split_sentences
+from core.text_utils import count_syllables, split_sentences
 
-MODEL_DIR = Path(__file__).resolve().parent / "model"
+MODEL_DIR = Path(__file__).resolve().parent.parent / "models" / "supertonic-3"
 LANGUAGE = "ro"
-
-# Micro-pause tightening: the model leaves a 30-80 ms dip around "si" inside
-# numbers ("treizeci ... si ... patru"). Gaps inside this window are cut to
-# _GAP_KEEP_MS so the number runs in one breath; longer pauses are left alone.
-_GAP_LEVEL_DB = -30.0    # a 5 ms frame this far below the loudest frame is silence
-_GAP_MIN_MS = 20.0       # shorter dips are ordinary consonants
-_GAP_MAX_MS = 1.0      # longer pauses are punctuation, kept
-_GAP_SI_MAX_MS = 400.0   # ...unless they sit in front of "si" (a long [ʃ]), then they are cut too
-_GAP_KEEP_MS = 28.0      # length a tightened gap is left with
-_GAP_KEEP_SI_MS = 14.0   # same, for the gap in front of "si" (long [ʃ] after the gap)
-_GAP_FADE_MS = 4.0       # crossfade at the cut
-_GAP_FRAME_MS = 5.0
-_FRICATIVE_HI = 0.45     # a frame whose spectrum is this much above 2 kHz is a fricative
-_FRICATIVE_MIN_MS = 80.0 # a fricative at least this long after a gap is the "ș" of "și"
-_FRICATIVE_BEFORE_MIN_MS = 50.0  # a fricative run this long before a gap is the "și" itself: the gap is after it
-_PAUSE_MIN_MS = 800.0    # a gap this long is a sentence-level pause
-_PAUSE_KEEP_MS = 350.0   # ...cut down to this when sentences are joined
 
 # Sentence loop (natural=True)
 DEFAULT_SEED = 1000
@@ -49,6 +33,44 @@ _MIN_SPEED = 0.70
 _TRIM_MARGIN_MS = 15.0
 _EDGE_FADE_MS = 5.0
 
+# "și" micro-pause tightening: the model leaves a 30-80 ms dip around "și"
+# ("treizeci ... și ... patru"). Only gaps followed by a long [ʃ] are cut (the
+# "ș" of "și"); every other dip is left alone (cutting them chopped syllables
+# inside words).
+_GAP_LEVEL_DB = -30.0           # a 5 ms frame this far below the loudest frame is silence
+_GAP_MIN_MS = 20.0              # shorter dips are ordinary consonants
+_GAP_SI_MAX_MS = 400.0          # a gap in front of "și" (long [ʃ]) is cut even when long
+_GAP_KEEP_BEFORE_SI_MS = 14.0   # gap kept in front of "și" (long [ʃ] after the gap)
+_GAP_KEEP_AFTER_SI_MS = 28.0    # gap kept on the seam after "și" ("și | șapte") so the next word is not rushed
+_GAP_FADE_MS = 4.0              # crossfade at the cut
+_GAP_FRAME_MS = 5.0
+_FRICATIVE_HI = 0.45            # a frame whose spectrum is this much above 2 kHz is a fricative
+_FRICATIVE_MIN_MS = 80.0        # a fricative at least this long after a gap is the "ș" of "și"
+_FRICATIVE_BEFORE_MIN_MS = 50.0 # a fricative run this long before a gap is the "și" itself
+
+
+def _trim_silence(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Cut the leading/trailing silence of one sentence take (15 ms margin, 5 ms edge fade)."""
+    frame = max(1, int(sample_rate * 0.005))          # 5 ms frames
+    count = len(samples) // frame
+    if count < 2:
+        return samples
+    blocks = samples[: count * frame].astype(np.float64).reshape(count, frame)
+    level = 20.0 * np.log10(np.sqrt(np.mean(blocks ** 2, axis=1)) + 1e-9)
+    loud = np.where(level > level.max() - 30.0)[0]    # 30 dB below the loudest frame
+    if loud.size == 0:
+        return samples
+    margin = int(sample_rate * _TRIM_MARGIN_MS / 1000.0)
+    start = max(0, int(loud[0]) * frame - margin)
+    end = min(len(samples), (int(loud[-1]) + 1) * frame + margin)
+    out = samples[start:end].astype(np.float32).copy()
+    fade = min(int(sample_rate * _EDGE_FADE_MS / 1000.0), len(out) // 2)
+    if fade > 1:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        out[:fade] *= ramp
+        out[-fade:] *= ramp[::-1]
+    return out
+
 
 def _high_ratio(blocks: np.ndarray, sample_rate: int) -> np.ndarray:
     """Per-frame share of the spectrum above 2 kHz (high for ș / ci, low for vowels)."""
@@ -57,13 +79,13 @@ def _high_ratio(blocks: np.ndarray, sample_rate: int) -> np.ndarray:
     return spectrum[:, freqs > 2000.0].sum(axis=1) / (spectrum.sum(axis=1) + 1e-9)
 
 
-def _tighten_gaps(samples: np.ndarray, sample_rate: int) -> np.ndarray:
-    """Shorten short internal silences (e.g. around "și" in "treizeci și patru").
+def _tighten_si_gaps(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Shorten gaps touching the [ʃ] of "și" (e.g. "treizeci și patru").
 
-    A gap followed by a long [ʃ] (the start of "și") is cut to _GAP_KEEP_SI_MS.
-    When a long fricative run precedes the gap too (the seam "și | șapte") it is
-    cut to the ordinary _GAP_KEEP_MS instead, so the next word is not rushed.
-    A gap of _PAUSE_MIN_MS or more (a sentence-level pause) is cut to _PAUSE_KEEP_MS.
+    A gap followed by a long [ʃ] (>= _FRICATIVE_MIN_MS) is cut to
+    _GAP_KEEP_BEFORE_SI_MS. When a long fricative run precedes the gap too
+    (the seam "și | șapte") it is cut to _GAP_KEEP_AFTER_SI_MS instead, so the
+    next word is not rushed. Any other gap is left alone.
     """
     frame = max(1, int(sample_rate * _GAP_FRAME_MS / 1000.0))
     count = len(samples) // frame
@@ -84,26 +106,21 @@ def _tighten_gaps(samples: np.ndarray, sample_rate: int) -> np.ndarray:
         while j < count and silent[j]:
             j += 1
         length_ms = (j - i) * _GAP_FRAME_MS
-        keep_ms = 0.0
-        if i > 0 and j < count and length_ms >= _PAUSE_MIN_MS:
-            keep_ms = _PAUSE_KEEP_MS           # long sentence pause: one normal beat
-        elif i > 0 and j < count and _GAP_MIN_MS <= length_ms <= _GAP_SI_MAX_MS:
+        if i > 0 and j < count and _GAP_MIN_MS <= length_ms <= _GAP_SI_MAX_MS:
             fricative = j
             while fricative < count and not silent[fricative] and high[fricative] > _FRICATIVE_HI:
                 fricative += 1
-            before = i - 1
-            while before >= 0 and not silent[before] and high[before] > _FRICATIVE_HI:
-                before -= 1
-            fric_before_ms = (i - 1 - before) * _GAP_FRAME_MS
             if (fricative - j) * _GAP_FRAME_MS >= _FRICATIVE_MIN_MS:
-                keep_ms = _GAP_KEEP_MS if fric_before_ms >= _FRICATIVE_BEFORE_MIN_MS else _GAP_KEEP_SI_MS
-            elif length_ms <= _GAP_MAX_MS:
-                keep_ms = _GAP_KEEP_MS             # ordinary short dip
-        if keep_ms:
-            keep = int(sample_rate * keep_ms / 1000.0)
-            start, end = i * frame, j * frame
-            if end - start > keep:
-                cuts.append((start + keep // 2, end - (keep - keep // 2)))
+                before = i - 1
+                while before >= 0 and not silent[before] and high[before] > _FRICATIVE_HI:
+                    before -= 1
+                fric_before_ms = (i - 1 - before) * _GAP_FRAME_MS
+                keep_ms = (_GAP_KEEP_AFTER_SI_MS if fric_before_ms >= _FRICATIVE_BEFORE_MIN_MS
+                           else _GAP_KEEP_BEFORE_SI_MS)
+                keep = int(sample_rate * keep_ms / 1000.0)
+                start, end = i * frame, j * frame
+                if end - start > keep:
+                    cuts.append((start + keep // 2, end - (keep - keep // 2)))
         i = j
 
     if not cuts:
@@ -121,29 +138,6 @@ def _tighten_gaps(samples: np.ndarray, sample_rate: int) -> np.ndarray:
         position = end + fade
     pieces.append(samples[position:])
     return np.concatenate(pieces).astype(np.float32)
-
-
-def _trim_silence(samples: np.ndarray, sample_rate: int) -> np.ndarray:
-    """Cut the leading/trailing silence of one sentence take (15 ms margin, 5 ms edge fade)."""
-    frame = max(1, int(sample_rate * _GAP_FRAME_MS / 1000.0))
-    count = len(samples) // frame
-    if count < 2:
-        return samples
-    blocks = samples[: count * frame].astype(np.float64).reshape(count, frame)
-    level = 20.0 * np.log10(np.sqrt(np.mean(blocks ** 2, axis=1)) + 1e-9)
-    loud = np.where(level > level.max() + _GAP_LEVEL_DB)[0]
-    if loud.size == 0:
-        return samples
-    margin = int(sample_rate * _TRIM_MARGIN_MS / 1000.0)
-    start = max(0, int(loud[0]) * frame - margin)
-    end = min(len(samples), (int(loud[-1]) + 1) * frame + margin)
-    out = samples[start:end].astype(np.float32).copy()
-    fade = min(int(sample_rate * _EDGE_FADE_MS / 1000.0), len(out) // 2)
-    if fade > 1:
-        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
-        out[:fade] *= ramp
-        out[-fade:] *= ramp[::-1]
-    return out
 
 
 def _use_gpu() -> list:
@@ -183,7 +177,7 @@ class DecebalTTS:
     """Supertonic-3 (ONNX, local) driven by one custom voice style."""
 
     def __init__(self, total_steps: int = 10, speed: float = 1.0, silence_duration: float = 0.3,
-                 tighten_gaps: bool = True, gpu: bool = False):
+                 gpu: bool = False):
         providers = _use_gpu() if gpu else None
         self.engine = TTS(model="supertonic-3", model_dir=MODEL_DIR, auto_download=False)
         if providers is not None:
@@ -195,7 +189,6 @@ class DecebalTTS:
         self.total_steps = total_steps
         self.speed = speed
         self.silence_duration = silence_duration
-        self.tighten_gaps = tighten_gaps
         self.last_report: list[dict] = []
 
     def style_from_json(self, path: Path) -> Style:
@@ -237,8 +230,7 @@ class DecebalTTS:
             silence_duration=self.silence_duration,
         )
         samples = np.asarray(wav, dtype=np.float32).reshape(-1)
-        if self.tighten_gaps:
-            samples = _tighten_gaps(samples, self.sample_rate)
+        samples = _tighten_si_gaps(samples, self.sample_rate)
         return samples, len(samples) / self.sample_rate
 
 
@@ -265,12 +257,11 @@ class DecebalTTS:
             self._adapt_speed(takes, style, steps)
 
         pieces = []
-        pad = np.zeros(int(self.sample_rate * _PAUSE_KEEP_MS / 1000.0), dtype=np.float32)
+        pad = np.zeros(int(self.sample_rate * 0.35), dtype=np.float32)   # 350 ms between sentences
         for i, take in enumerate(takes):
             if i:
                 pieces.append(pad)
-            samples = take["samples"]
-            pieces.append(_tighten_gaps(samples, self.sample_rate) if self.tighten_gaps else samples)
+            pieces.append(_tighten_si_gaps(take["samples"], self.sample_rate))
         out = np.concatenate(pieces).astype(np.float32)
         self.last_report = [
             {"text": t["text"], "speed": t["speed"], "rate": round(t["rate"], 2),

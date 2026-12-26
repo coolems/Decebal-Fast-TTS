@@ -6,6 +6,7 @@ There is **no voice selector** - the voice is the WAV file in `voices/voice.wav`
 ## What it does
 
 1. Reads a text file and splits it into sentences at `.` `:` `;` `!` `?` (`test/text_sample.txt` by default); empty parts are dropped.
+   A sentence over 150 characters is cut at commas (at spaces when a chunk is still too long) before synthesis.
 2. Derives a Supertonic voice style from `voices/voice.wav` (cached, rebuilt when the WAV changes).
 3. Synthesizes each sentence in Romanian and writes `line_01.wav`, `line_02.wav`, ...
    **in the same folder as the text file** (44.1 kHz, mono, PCM 16).
@@ -74,7 +75,7 @@ The `[cuda,cudnn]` extra brings the NVIDIA CUDA/cuDNN DLLs as pip packages (CUDA
 for onnxruntime-gpu 1.27+); `onnxruntime.preload_dlls()` loads them at startup before
 the sessions are created. Without `--gpu` the CPU provider is used, exactly as before.
 
-`engine.py` builds the four CUDA sessions itself with `cudnn_conv_algo_search=DEFAULT`.
+`core/engine.py` builds the four CUDA sessions itself with `cudnn_conv_algo_search=DEFAULT`.
 The ONNX Runtime default (EXHAUSTIVE) picks a depthwise-conv kernel that is 3.5x slower
 on this model: 480 -> 137 ms per denoising step (a 17 s sentence: 6.2 s -> 1.9 s).
 The 16-sentence sample takes 50.8 s on CPU and 34.7 s with `--gpu`.
@@ -135,24 +136,12 @@ used by text_conversion_addon, and whitespace - and drops everything else. `spea
 
     un fel de „carte de vizită”  ->  un fel de carte de vizită
 
-## Pauses in compound numbers
-
-Supertonic leaves a 30-100 ms dip around "și" inside numbers ("douăzeci ... și ... patru").
-`engine.py` tightens it after synthesis: 5 ms frames 30 dB below the loudest frame are
-silence, silent runs of 20-100 ms are cut down to `_GAP_KEEP_MS` (28 ms) with a 4 ms
-crossfade, and longer pauses (punctuation, `--silence`) are kept. A gap followed by a long
-high-frequency burst (the "ș" of "și") is always cut - up to 400 ms (`_GAP_SI_MAX_MS`) - and
-down to `_GAP_KEEP_SI_MS` (14 ms) instead of 28, so "treizeci și" sits closer than "și patru".
-When a long fricative run precedes the gap as well (the "și" itself), the same cut leaves
-`_GAP_KEEP_MS` (28 ms) instead of 14: the seam "și | șapte" then does not arrive too fast.
-`DecebalTTS(tighten_gaps=False)` switches the step off.
-
 ## Natural pacing (sentence loop)
 
 `speak.py` splits the text into sentences (at `.`, `:`, `;`, `!`, `?`) and writes
 one WAV per sentence; `--no_split` writes the whole text into one WAV instead.
 In both cases the sentence loop works sentence by sentence: every sentence is
-synthesized on its own and the takes are joined with a 350 ms pause (`_PAUSE_KEEP_MS`).
+synthesized on its own and the takes are joined with a 350 ms pause.
 
 - **Fixed seed.** Each sentence take is rendered after `np.random.seed(seed)`
   with seed = `--seed` (default 1000) + sentence index * 100, and +1000 per line.
@@ -162,26 +151,36 @@ synthesized on its own and the takes are joined with a 350 ms pause (`_PAUSE_KEE
   text, digits read as numbers, divided by the trimmed take length). A sentence
   above min(1.08 * the line's median rate, 6.0 syllables/s) is re-synthesized
   with speed * target / rate (never below 0.70). Off by default; `--adapt` switches it on.
-- **Pause cap.** `_tighten_gaps` cuts any gap of 800 ms or more (`_PAUSE_MIN_MS`)
-  down to 350 ms, so a long model pause cannot stay a 1.5 s hole. Sentence
-  edges are trimmed (15 ms margin, 5 ms fade) before the join.
+- **Long sentences.** A sentence over 150 characters is cut at commas into chunks
+  (each chunk packed up to 150 chars), and a chunk that is still longer is cut at
+  spaces (a spelled-out formula has no commas: the 417-char math line used to be
+  one take and lost the end of "împărțit"); every chunk is a take of its own with
+  its own seed and the chunks join with the same 350 ms pause. Supertonic repeats
+  words on long takes (the 314-char first sentence of the sample glitched on 8 of
+  18 seeds); the comma chunks came out clean.
+- **Edge trim.** Sentence edges are trimmed (15 ms margin, 5 ms fade) before the join.
+- **"și" gaps.** A gap touching the [ʃ] of "și" is cut to 14 ms in front of
+  "și" (28 ms on the seam after it, "și | șapte", so the next word is not rushed);
+  in front of "și" it is cut even when up to 400 ms long. The [ʃ] counts when it
+  lasts at least 80 ms after the gap. Every other dip inside a take is left
+  alone: cutting those chopped syllables inside words.
 
 `engine.speak(..., natural=True, ...)` is this path; `natural=False` (default)
-keeps the single synthesize() call used by the voice.py probes.
+keeps the single synthesize() call used by the core/voice.py probes.
 
 ## Layout
 
 ```
 speak.py            entry point: voice.wav + text file -> line_NN.wav
-engine.py           Supertonic 3 runtime + sentence loop (model/, lang="ro")
-text_utils.py       sentence split + Romanian syllable count
-voice.py            voice.wav -> Supertonic style JSON (ECAPA identity match)
-train_voice.py      gradient voice clone (slow, closer match)
+core/engine.py      Supertonic 3 runtime + sentence loop (models/supertonic-3/, lang="ro")
+core/text_utils.py  sentence split + Romanian syllable count
+core/voice.py       voice.wav -> Supertonic style JSON (ECAPA identity match)
+core/train_voice.py gradient voice clone (slow, closer match)
 addons/math_addon.py  math blocks -> spoken Romanian (applied by speak.py)
 addons/text_conversion_addon.py  written forms -> spoken words (applied by speak.py)
 requirements.txt    pinned dependencies
-model/              Supertonic 3 ONNX weights + LICENSE (OpenRAIL-M) + preset styles
-models/             SpeechBrain ECAPA checkpoint (Apache-2.0)
+models/supertonic-3/       Supertonic 3 ONNX weights + LICENSE (OpenRAIL-M) + preset styles
+models/speechbrain-ecapa/  SpeechBrain ECAPA checkpoint (Apache-2.0), speaker identity scoring
 voices/voice.wav    the voice - replace it with your own recording
 voices/voice.style.json   derived style, cached by the SHA-256 of voice.wav
 test/text_sample.txt      10 Romanian sentences with diacritics
@@ -191,7 +190,7 @@ vendor/voice-builder/     MIT voice-style optimizer (see LICENSES.md)
 ## How voice.wav becomes a voice
 
 Supertonic does not take audio as a voice; a voice is a style JSON
-(`style_ttl` 1x50x256 + `style_dp` 1x8x16). So `voice.py` measures identity instead:
+(`style_ttl` 1x50x256 + `style_dp` 1x8x16). So `core/voice.py` measures identity instead:
 
 1. `voices/voice.wav` is resampled to 16 kHz and embedded with SpeechBrain ECAPA-TDNN.
 2. Each built-in preset is synthesized once (a Romanian probe sentence) and embedded the same way.
@@ -204,11 +203,11 @@ That is a fast identity match, not a full clone. The cache is stamped with the S
 ## Closer clone
 
 ```bat
-.venv\Scripts\python train_voice.py --steps 60
-.venv\Scripts\python train_voice.py --steps 200 --reference-text voices\voice.txt
+.venv\Scripts\python core\train_voice.py --steps 60
+.venv\Scripts\python core\train_voice.py --steps 200 --reference-text voices\voice.txt
 ```
 
-`train_voice.py` uses the vendored MIT optimizer: model weights and `style_dp` stay frozen,
+`core/train_voice.py` uses the vendored MIT optimizer: model weights and `style_dp` stay frozen,
 only `style_ttl` is trained against the ECAPA embedding of the reference, inside a trust
 region (`--max-ttl-delta 0.1`). Roughly 5 s per step on a desktop CPU, so 200 steps is about
 15 minutes. `--reference-text` is the transcript of the recording (recommended). The trained
@@ -232,7 +231,7 @@ identity embedding). `voices/voice_female.wav` is kept as a second example voice
 ## License and attribution
 
 - Code in this repo: **MIT** (`LICENSE`).
-- Supertonic 3 weights: **OpenRAIL-M** (`model/LICENSE` ships with them); its use
+- Supertonic 3 weights: **OpenRAIL-M** (`models/supertonic-3/LICENSE` ships with them); its use
   restrictions travel with every copy and with derived voice styles.
 - SpeechBrain ECAPA checkpoint: **Apache-2.0**.
 - `vendor/voice-builder/`: third-party **MIT** code, its LICENSE/NOTICE kept beside it.

@@ -18,6 +18,7 @@ import re
 _REPLACEMENTS = {
     "etc.": "ecetera.",
     "cutie": "cutíe",
+    "devii": "devíi",
     "demonstra": "démonstra",
 }
 
