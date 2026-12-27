@@ -1,13 +1,15 @@
 # Decebal-Fast-TTS
 
 Local Romanian text-to-speech on **Supertonic 3** (ONNX, on-device, no API calls).
-There is **no voice selector** - the voice is the WAV file in `voices/voice.wav`.
+The voice is a WAV recording in `voices/` - `voices/f01.wav` by default. Pick another
+with `--voice` (`m01` or a path to a WAV).
 
 ## What it does
 
 1. Reads a text file and splits it into sentences at `.` `:` `;` `!` `?` (`test/text_sample.txt` by default); empty parts are dropped.
    A sentence over 150 characters is cut at commas (at spaces when a chunk is still too long) before synthesis.
-2. Derives a Supertonic voice style from `voices/voice.wav` (cached, rebuilt when the WAV changes).
+2. Derives a Supertonic voice style from the recording (cached beside it as `voices/<name>.style.json`,
+   rebuilt when the WAV changes).
 3. Synthesizes each sentence in Romanian and writes `line_01.wav`, `line_02.wav`, ...
    **in the same folder as the text file** (44.1 kHz, mono, PCM 16).
    With `--no_split` the whole text is spoken into one `line_01.wav`.
@@ -41,7 +43,13 @@ Always run the scripts with **this project's interpreter**. A system Python has 
 
 ```bat
 .venv\Scripts\python speak.py
+.venv\Scripts\python speak.py --voice m01
 ```
+
+`--voice` accepts a recording in `voices/` by name (`f01`, `m01`) or a
+WAV path; the default is `f01` (`voices/f01.wav`). Each recording has its own style cache
+beside it (`f01.wav` -> `f01.style.json`): built on the first request and
+reused on the following ones until the WAV changes.
 
 Options:
 
@@ -49,7 +57,7 @@ Options:
 | --- | --- | --- |
 | `--text` | `test/text_sample.txt` | text file, split into sentences at `.` `:` `;` `!` `?` |
 | `--no_split` | off | speak the whole text as one part -> one wav file |
-| `--voice` | `voices/voice.wav` | the reference recording |
+| `--voice` | `f01` | recording in `voices/`: a name (`f01`, `m01`) or a WAV path |
 | `--outdir` | folder of `--text` | where `line_NN.wav` are written |
 | `--steps` | `10` | denoising steps: 5 fast, 12 highest quality |
 | `--speed` | `0.95` | 0.7 slow - 2.0 fast (base speed of the sentence loop) |
@@ -171,34 +179,36 @@ keeps the single synthesize() call used by the core/voice.py probes.
 ## Layout
 
 ```
-speak.py            entry point: voice.wav + text file -> line_NN.wav
+speak.py            entry point: voice WAV + text file -> line_NN.wav
 core/engine.py      Supertonic 3 runtime + sentence loop (models/supertonic-3/, lang="ro")
 core/text_utils.py  sentence split + Romanian syllable count
-core/voice.py       voice.wav -> Supertonic style JSON (ECAPA identity match)
+core/voice.py       voices/*.wav -> Supertonic style JSON (ECAPA identity match)
 core/train_voice.py gradient voice clone (slow, closer match)
 addons/math_addon.py  math blocks -> spoken Romanian (applied by speak.py)
 addons/text_conversion_addon.py  written forms -> spoken words (applied by speak.py)
 requirements.txt    pinned dependencies
 models/supertonic-3/       Supertonic 3 ONNX weights + LICENSE (OpenRAIL-M) + preset styles
 models/speechbrain-ecapa/  SpeechBrain ECAPA checkpoint (Apache-2.0), speaker identity scoring
-voices/voice.wav    the voice - replace it with your own recording
-voices/voice.style.json   derived style, cached by the SHA-256 of voice.wav
+voices/f01.wav            default voice (voices/m01.wav: male example)
+voices/f01.style.json     its derived style, cached by the SHA-256 of f01.wav
 test/text_sample.txt      10 Romanian sentences with diacritics
 vendor/voice-builder/     MIT voice-style optimizer (see LICENSES.md)
 ```
 
-## How voice.wav becomes a voice
+## How a recording becomes a voice
 
 Supertonic does not take audio as a voice; a voice is a style JSON
 (`style_ttl` 1x50x256 + `style_dp` 1x8x16). So `core/voice.py` measures identity instead:
 
-1. `voices/voice.wav` is resampled to 16 kHz and embedded with SpeechBrain ECAPA-TDNN.
+1. The recording (e.g. `voices/f01.wav`) is resampled to 16 kHz and embedded with SpeechBrain ECAPA-TDNN.
 2. Each built-in preset is synthesized once (a Romanian probe sentence) and embedded the same way.
 3. The best preset and blends of the top presets are tried; the highest cosine similarity wins
-   and is written to `voices/voice.style.json`.
+   and is written beside the recording: `f01.wav` -> `voices/f01.style.json`.
 
 That is a fast identity match, not a full clone. The cache is stamped with the SHA-256 of
-`voice.wav`, so swapping the recording rebuilds the style automatically.
+the recording, so swapping the WAV rebuilds the style automatically. The JSON name follows
+the WAV name, so `--voice m01` opens `voices/m01.style.json` directly - no scanning
+when `voices/` holds many styles.
 
 ## Closer clone
 
@@ -211,7 +221,8 @@ That is a fast identity match, not a full clone. The cache is stamped with the S
 only `style_ttl` is trained against the ECAPA embedding of the reference, inside a trust
 region (`--max-ttl-delta 0.1`). Roughly 5 s per step on a desktop CPU, so 200 steps is about
 15 minutes. `--reference-text` is the transcript of the recording (recommended). The trained
-JSON is stamped with the SHA-256 of `voice.wav`, so `speak.py` keeps using it until the WAV changes.
+JSON is stamped with the SHA-256 of the recording and named after it (`f01.wav` ->
+`f01.style.json`), so `speak.py` keeps using it until the WAV changes.
 
 ## Romanian
 
@@ -225,8 +236,8 @@ Supertonic **2** has no Romanian diacritics in its indexer - this project uses S
 
 Quiet room, 1-3 minutes of natural speech, one speaker, no music or overlap. Ten seconds
 works but gives a weaker match. Any sample rate is accepted (resampled to 16 kHz for the
-identity embedding). `voices/voice_female.wav` is kept as a second example voice:
-`.venv\Scripts\python speak.py --voice voices\voice_female.wav`.
+identity embedding). `voices/m01.wav` is kept as a second example voice:
+`.venv\Scripts\python speak.py --voice m01`.
 
 ## License and attribution
 

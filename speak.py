@@ -1,4 +1,4 @@
-"""Speak test/text_sample.txt with the voice in voices/voice.wav.
+"""Speak test/text_sample.txt with a voice from voices/ (default voices/f01.wav).
 
 The text is split into sentences at . : ; ! ? and every sentence gets its own
 WAV, named by number, written in the folder of the text file:
@@ -17,7 +17,7 @@ parser yields it, while the wav of the previous sentence is being written.
 Run from the project folder:
   .venv\\Scripts\\python speak.py
 Silent by default; --verbose prints the progress report.
-Options: --steps 10 --speed 0.95 --seed 1000 --text test/text_sample.txt --outdir . --no_split --adapt --gpu --rebuild --verbose
+Options: --voice f01 --steps 10 --speed 0.95 --seed 1000 --text test/text_sample.txt --outdir . --no_split --adapt --gpu --rebuild --verbose
 """
 from __future__ import annotations
 
@@ -35,7 +35,8 @@ from addons.math_addon import MathAddon
 from addons.text_conversion_addon import TextConversionAddon
 from core.engine import DecebalTTS
 from core.text_utils import iter_sentences
-from core.voice import STYLE_JSON, VOICE_WAV, build_style, resolve_style
+from core.voice import (DEFAULT_VOICE_NAME, VoiceError, build_style, find_voice, resolve_style,
+                        style_path_for)
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_TEXT = ROOT / "test" / "text_sample.txt"
@@ -70,9 +71,10 @@ def print_report(report: list[dict], base_speed: float) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Romanian TTS driven by voices/voice.wav")
+    parser = argparse.ArgumentParser(description="Romanian TTS driven by a recording in voices/")
     parser.add_argument("--text", type=Path, default=DEFAULT_TEXT)
-    parser.add_argument("--voice", type=Path, default=VOICE_WAV)
+    parser.add_argument("--voice", default=DEFAULT_VOICE_NAME,
+                        help="voice name in voices/ (f01, m01) or a WAV path")
     parser.add_argument("--outdir", type=Path, default=None,
                         help="default: the folder of --text")
     parser.add_argument("--steps", type=int, default=10, help="denoising steps (5 low - 12 high)")
@@ -91,17 +93,20 @@ def main(argv: list[str] | None = None) -> int:
     if not args.text.is_file():
         print(f"missing text file: {args.text}", file=sys.stderr)
         return 2
-    if not args.voice.is_file():
-        print(f"missing voice file: {args.voice}", file=sys.stderr)
+    try:
+        voice = find_voice(args.voice)
+    except VoiceError as exc:
+        print(exc, file=sys.stderr)
         return 2
 
     engine = DecebalTTS(total_steps=args.steps, speed=args.speed, silence_duration=args.silence,
                         gpu=args.gpu)
+    style_path = style_path_for(voice)
     if args.rebuild:
-        report = build_style(engine, reference=args.voice, output=STYLE_JSON, mode="fast")
+        report = build_style(engine, reference=voice, output=style_path, mode="fast")
         if args.verbose:
             print(f"style rebuilt: recipe={report['recipe']} similarity={report['similarity']}")
-    style = resolve_style(engine, reference=args.voice, style_path=STYLE_JSON, verbose=args.verbose)
+    style = resolve_style(engine, reference=voice, style_path=style_path, verbose=args.verbose)
 
     addon = MathAddon()
     text_conversion = TextConversionAddon()
@@ -109,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     outdir = args.outdir or args.text.parent
     outdir.mkdir(parents=True, exist_ok=True)
     if args.verbose:
-        print(f"voice: {args.voice.name}   steps={args.steps} speed={args.speed} "
+        print(f"voice: {voice.name}   steps={args.steps} speed={args.speed} "
               f"seed={args.seed} adapt={args.adapt} gpu={args.gpu} no_split={args.no_split}")
 
     def finish(number: int, future, started: float) -> None:

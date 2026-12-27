@@ -162,7 +162,7 @@ class SpeakerObjective:
         # Windows developer mode. COPY works on plain Windows accounts.
         self.encoder = EncoderClassifier.from_hparams(
             source="speechbrain/spkrec-ecapa-voxceleb",
-            savedir=str(Path("models") / "speechbrain-spkrec-ecapa-voxceleb"),
+            savedir=str(Path("models") / "speechbrain-ecapa"),  # Decebal-Fast-TTS: renamed folder
             run_opts={"device": "cpu"},
             local_strategy=LocalStrategy.COPY,
         ).eval()

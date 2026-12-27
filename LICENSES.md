@@ -59,7 +59,7 @@ contains only their code.
 | Official Voice Builder | Paid service; not needed here. |
 
 ## Voice recordings
-`voices/voice.wav` and `voices/voice_female.wav` are recordings of real people, included so
+`voices/f01.wav` and `voices/m01.wav` are recordings of real people, included so
 the project works out of the box. **No license is granted for a speaker's voice, likeness or
 identity.** Use them only with the speaker's permission. A derived style JSON is a model
 derivative and stays under OpenRAIL-M.

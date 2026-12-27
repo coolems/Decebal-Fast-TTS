@@ -1,7 +1,7 @@
 """Supertonic-3 runtime for Decebal-Fast-TTS.
 
-There is no voice selector here: the voice comes from voices/voice.wav and is
-turned into a style object by voice.py. This module only runs the model.
+The voice is not chosen here: it comes from a recording in voices/ (default
+f01.wav) turned into a style object by voice.py. This module only runs the model.
 
 speak(..., natural=True) is the sentence loop used by speak.py: every sentence
 is synthesized with a fixed seed, slowed down when its syllable rate is above

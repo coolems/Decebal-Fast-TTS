@@ -1,4 +1,4 @@
-"""voices/voice.wav -> Supertonic-3 style JSON.
+"""voices/*.wav -> Supertonic-3 style JSON, one JSON per recording.
 
 The only voice input is a WAV file. The built-in presets are used internally as
 starting points for the identity search; they are never exposed to callers.
@@ -21,8 +21,9 @@ import soundfile as sf
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = ROOT / "models" / "supertonic-3"
-VOICE_WAV = ROOT / "voices" / "voice.wav"
-STYLE_JSON = ROOT / "voices" / "voice.style.json"
+VOICE_DIR = ROOT / "voices"
+DEFAULT_VOICE_NAME = "f01"
+DEFAULT_VOICE = VOICE_DIR / f"{DEFAULT_VOICE_NAME}.wav"
 ECAPA_DIR = ROOT / "models" / "speechbrain-ecapa"
 EMBED_SR = 16_000
 PROBE_TEXT = "Bună ziua, mă numesc Decebal și locuiesc în București."
@@ -32,6 +33,25 @@ DP_DIMS = (1, 8, 16)
 
 class VoiceError(RuntimeError):
     """Raised when the reference WAV cannot be turned into a style."""
+
+
+def style_path_for(reference: Path) -> Path:
+    """Style cache of one recording, kept beside it: f01.wav -> f01.style.json."""
+    return reference.with_suffix(".style.json")
+
+
+def find_voice(name: str | Path) -> Path:
+    """Resolve a voice name (f01) to its WAV in voices/; a WAV path is also accepted."""
+    path = Path(name)
+    if path.is_file():
+        return path.resolve()
+    if (ROOT / path).is_file():
+        return (ROOT / path).resolve()
+    candidate = VOICE_DIR / f"{path.stem}.wav"
+    if candidate.is_file():
+        return candidate.resolve()
+    available = ", ".join(p.stem for p in sorted(VOICE_DIR.glob("*.wav")))
+    raise VoiceError(f"unknown voice: {name} (available: {available})")
 
 
 def file_sha256(path: Path) -> str:
@@ -166,12 +186,14 @@ def _get_embedder() -> SpeakerEmbedder:
     return _embedder
 
 
-def build_style(engine, reference: Path = VOICE_WAV, output: Path = STYLE_JSON,
+def build_style(engine, reference: Path = DEFAULT_VOICE, output: Path | None = None,
                 mode: str = "fast", top_k: int = 4, weights=(0.25, 0.5, 0.75),
                 probe_steps: int = 8) -> dict:
-    """Derive a style from the reference WAV and cache it as JSON."""
+    """Derive a style from the reference WAV and cache it as JSON (default: beside the WAV)."""
     if not reference.is_file():
         raise VoiceError(f"missing reference voice: {reference}")
+    if output is None:
+        output = style_path_for(reference)
     started = time.perf_counter()
     embedder = _get_embedder()
     samples, sample_rate = read_mono(reference)
@@ -232,7 +254,7 @@ def similarity_for_reference(reference: Path, ttl: np.ndarray, dp: np.ndarray, s
 
 
 def stamp_style(path: Path, reference: Path, algorithm: str, extra: dict | None = None) -> dict:
-    """Add provenance metadata so resolve_style accepts this JSON as the voice.wav style."""
+    """Add provenance metadata so resolve_style accepts this JSON as its recording's style."""
     document = json.loads(path.read_text(encoding="utf-8"))
     metadata = dict(document.get("metadata") or {})
     metadata.update({
@@ -248,7 +270,7 @@ def stamp_style(path: Path, reference: Path, algorithm: str, extra: dict | None 
     return metadata
 
 
-def nearest_preset(reference: Path = VOICE_WAV, probe_steps: int = 6):
+def nearest_preset(reference: Path = DEFAULT_VOICE, probe_steps: int = 6):
     """Preset JSON whose synthesized voice is closest to the reference recording."""
     from core.engine import DecebalTTS
 
@@ -267,11 +289,13 @@ def nearest_preset(reference: Path = VOICE_WAV, probe_steps: int = 6):
     return best[1]
 
 
-def resolve_style(engine, reference: Path = VOICE_WAV, style_path: Path = STYLE_JSON,
+def resolve_style(engine, reference: Path = DEFAULT_VOICE, style_path: Path | None = None,
                   verbose: bool = True):
-    """Return the style for voices/voice.wav, rebuilding the cache when it changed."""
+    """Return the style of one recording, rebuilding its cache when the WAV changed."""
     if not reference.is_file():
         raise VoiceError(f"missing reference voice: {reference}")
+    if style_path is None:
+        style_path = style_path_for(reference)
     digest = file_sha256(reference)
     if style_path.is_file():
         try:

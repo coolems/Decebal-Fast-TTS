@@ -1,4 +1,4 @@
-"""Gradient voice clone: voices/voice.wav -> Supertonic-3 style JSON.
+"""Gradient voice clone: a recording in voices/ -> its Supertonic-3 style JSON.
 
 Uses the vendored MIT voice-builder optimizer (vendor/voice-builder/core), loaded
 as the package voice_builder_core so it does not clash with this core/ package.
@@ -41,18 +41,18 @@ from voice_builder_core.losses import LossWeights  # noqa: E402
 from voice_builder_core.optimizer import optimize_style  # noqa: E402
 
 from core.engine import MODEL_DIR  # noqa: E402
-from core.voice import VOICE_WAV, nearest_preset, similarity_for_reference, stamp_style  # noqa: E402
-
-DEFAULT_OUTPUT = ROOT / "voices" / "voice.style.json"
-
+from core.voice import (  # noqa: E402
+    DEFAULT_VOICE, nearest_preset, similarity_for_reference, stamp_style, style_path_for)
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Train a custom voice style from a WAV reference")
-    parser.add_argument("--reference", type=Path, default=VOICE_WAV)
+    parser.add_argument("--reference", type=Path, default=DEFAULT_VOICE)
     parser.add_argument("--reference-text", type=Path,
                         help="transcript of the reference recording (recommended)")
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--checkpoint", type=Path, default=ROOT / "voices" / "voice.checkpoint.pt")
+    parser.add_argument("--output", type=Path, default=None,
+                        help="default: <reference>.style.json beside the recording")
+    parser.add_argument("--checkpoint", type=Path, default=None,
+                        help="default: <reference>.checkpoint.pt beside the recording")
     parser.add_argument("--steps", type=int, default=60)
     parser.add_argument("--lr", type=float, default=0.0002)
     parser.add_argument("--max-ttl-delta", type=float, default=0.1, help="trust region around the base style")
@@ -64,6 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.reference.is_file():
         print(f"missing reference voice: {args.reference}", file=sys.stderr)
         return 2
+    output = args.output or style_path_for(args.reference)
+    checkpoint = args.checkpoint or args.reference.with_suffix(".checkpoint.pt")
 
     transcript = None
     if args.reference_text:
@@ -76,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         model_dir=MODEL_DIR,
         reference=args.reference,
         base_voice=base,
-        output=args.output,
+        output=output,
         reference_text=transcript,
         language="ro",
         steps=args.steps,
@@ -84,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
         vocoder_steps=args.vocoder_steps,
         optimize_dp=False,
         loss_weights=LossWeights(speaker=1.0, style_ttl_drift=0.5),
-        checkpoint_path=args.checkpoint,
+        checkpoint_path=checkpoint,
         progress_interval=10,
         device_preference=args.device,
         max_ttl_delta=args.max_ttl_delta,
@@ -93,13 +95,13 @@ def main(argv: list[str] | None = None) -> int:
     print(f"checkpoint:  {result.checkpoint_path}")
     print(f"device={result.device} steps={result.steps_completed} best_loss={result.best_loss:.6f}")
 
-    document = json.loads(args.output.read_text(encoding="utf-8"))
+    document = json.loads(output.read_text(encoding="utf-8"))
     similarity = similarity_for_reference(
         args.reference,
         np.asarray(document["style_ttl"]["data"], dtype=np.float32),
         np.asarray(document["style_dp"]["data"], dtype=np.float32),
     )
-    stamp_style(args.output, args.reference, "gradient", {
+    stamp_style(output, args.reference, "gradient", {
         "recipe": base.name,
         "probe_similarity": round(similarity, 4),
         "steps": result.steps_completed,
