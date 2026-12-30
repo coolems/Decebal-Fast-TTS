@@ -1,0 +1,81 @@
+# Defaults for style extraction. Every tunable value lives here; the code holds
+# only what is structural (sample rate, vector shapes).
+
+model:
+  onnx_dir: models/supertonic-3/onnx        # relative to the repo root
+  presets: models/supertonic-3/voice_styles  # F1-F5, M1-M5 (shipped styles; replaced by cloned voices of the same name)
+  total_step: 5                        # flow-matching sampling steps
+  speed: 1.05                          # SupertonicTTS speed factor
+  seed: 42                             # fixes the noise latents, so runs repeat
+
+timbre:                                # style_ttl, inverted against WavLM
+  layer: 4                             # WavLM-Large layer; speaker identity peaks here
+  threshold: 0.24                      # stop the moment the loss reaches this
+  max_steps: 2200                      # hard cap on steps per voice (the threshold may not be reached)
+  lr: 2.0e-4
+  warmup_steps: 100                    # linear ramp from 0 to lr, then cosine decay
+  min_lr_factor: 0.01                  # cosine floor, as a fraction of lr
+  grad_clip: 1.0
+  batch: 8                             # rows per forward pass (styles x prompts); 8 is the measured knee
+
+duration:                              # style_dp, matched to the reference speaking rate
+  tolerance: 0.03                      # converged when |rate_synth / rate_ref - 1| is under this
+  max_iters: 8                         # fixed-point budget; not a bound on the answer
+  max_log_step: 0.6931                 # ln 2: at most one octave of duration per iteration
+  min_response_move: 0.10              # measure the model's slope only over moves this large
+  saturation_move: 0.20                # judge saturation only past this total excursion
+  saturation_slope: -0.2               # d log(rate) / d log(duration) above this = saturated
+  invert_steps: 300                    # Adam steps for the duration-predictor inversion
+  invert_lr: 5.0e-3
+  invert_prior: 1.0e-2                 # pull toward the starting dp, so the answer stays plausible
+
+# --quality presets (chosen by SUPERTONIC_EMBED_QUALITY, default high). They
+# override the timbre/duration values above; the objective itself (WavLM layer
+# and mean/std pooling, unit-sphere projection) never changes.
+#
+#   low      quick check: loose threshold, few steps, coarse duration fit.
+#   standard the original defaults above, unchanged.
+#   high     (default) tighter threshold and more steps for a closer match.
+#   best     tightest threshold and longest budget: run as long as needed
+#            until the loss is reached. Ten times the lr, so the early descent
+#            actually moves on GPU instead of crawling at 2.0e-4; warmup and
+#            cosine decay keep the end fine-grained. The other presets keep
+#            2.0e-4 and the same schedule shape.
+quality:
+  low:
+    timbre:
+      threshold: 0.30
+      max_steps: 800
+      lr: 2.0e-4
+    duration:
+      tolerance: 0.05
+      max_iters: 4
+      invert_steps: 150
+  standard: {}
+  high:
+    timbre:
+      threshold: 0.22
+      max_steps: 3200
+      lr: 2.0e-4
+    duration:
+      tolerance: 0.03
+      max_iters: 8
+      invert_steps: 300
+  best:
+    timbre:
+      threshold: 0.18
+      max_steps: 6000
+      lr: 2.0e-3
+    duration:
+      tolerance: 0.02
+      max_iters: 12
+      invert_steps: 400
+
+# The five sentences the timbre objective scores together in one batch, so a
+# style vector cannot overfit one phoneme set. Same length keeps them one batch.
+prompts:
+  - The sun sets behind the mountains, painting the skies in shades of pink and orange.
+  - Technology has transformed the way we communicate with each other around the world.
+  - She wandered through the quiet forest, listening to the birds singing in the trees.
+  - Scientific research requires patience, careful observations, and rigorous analysis.
+  - The aged library contained thousands of books collected over many past generations.

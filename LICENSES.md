@@ -50,6 +50,17 @@ it downloads but does not redistribute the model. Their own compliance record st
 third-party source code was copied into that repository as of v0.1.0, so this vendored copy
 contains only their code.
 
+## Community code vendored in `vendor/supertonic-embed/`
+| Component | Source | License | Files copied |
+| --- | --- | --- | --- |
+| SupertonicTTS Voice Style Extractor | https://github.com/kdrkdrkdr/supertonic.embed | **MIT** (Copyright (c) 2026 Gyeongmin Kim) | `src/` (9 modules), `requirements.txt`, `README.md`, `LICENSE` |
+
+The MIT notice stays next to the code. `src/text_tokenizer.py` is derived from the
+SupertonicTTS release (Supertone Inc., MIT). The extractor downloads `microsoft/wavlm-large`
+(WavLM-Large, Microsoft) into `.hf_cache/` at runtime - the weights are not shipped here.
+Local edits: repo-relative paths in `src/config.yaml`, a `timbre.max_steps` cap in
+`src/invert_ttl.py`, and `converged` in the report.
+
 ## Deliberately not used
 | Component | Reason |
 | --- | --- |
@@ -59,7 +70,7 @@ contains only their code.
 | Official Voice Builder | Paid service; not needed here. |
 
 ## Voice recordings
-`voices/f01.wav` and `voices/m01.wav` are recordings of real people, included so
+`voices/F1.wav`, `voices/F2.wav`, `voices/M1.wav` and `voices/M2.wav` are recordings of real people, included so
 the project works out of the box. **No license is granted for a speaker's voice, likeness or
 identity.** Use them only with the speaker's permission. A derived style JSON is a model
 derivative and stays under OpenRAIL-M.

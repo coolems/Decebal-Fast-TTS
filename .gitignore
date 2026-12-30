@@ -1,5 +1,6 @@
 # Environments
 .venv/
+.venv_trainer/
 venv/
 env/
 __pycache__/
@@ -12,6 +13,7 @@ test/line_*.wav
 # Scratch / cache
 voices/.candidate.style.json
 .temp/
+.hf_cache/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/

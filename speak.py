@@ -1,4 +1,4 @@
-"""Speak test/text_sample.txt with a voice from voices/ (default voices/f01.wav).
+"""Speak test/text_sample.txt with a voice from voices/ (default voices/F1.wav).
 
 The text is split into sentences at . : ; ! ? and every sentence gets its own
 WAV, named by number, written in the folder of the text file:
@@ -17,7 +17,7 @@ parser yields it, while the wav of the previous sentence is being written.
 Run from the project folder:
   .venv\\Scripts\\python speak.py
 Silent by default; --verbose prints the progress report.
-Options: --voice f01 --steps 10 --speed 0.95 --seed 1000 --text test/text_sample.txt --outdir . --no_split --adapt --gpu --rebuild --verbose
+Options: --voice F1 --steps 10 --speed 1.3 --seed 1000 --text test/text_sample.txt --outdir . --no_split --adapt --gpu --rebuild --verbose
 """
 from __future__ import annotations
 
@@ -35,7 +35,8 @@ from addons.math_addon import MathAddon
 from addons.text_conversion_addon import TextConversionAddon
 from core.engine import DecebalTTS
 from core.text_utils import iter_sentences
-from core.voice import (DEFAULT_VOICE_NAME, VoiceError, build_style, find_voice, resolve_style,
+from core.clone_voice import clone_voices
+from core.voice import (DEFAULT_VOICE_NAME, VoiceError, find_voice, resolve_style,
                         style_path_for)
 
 ROOT = Path(__file__).resolve().parent
@@ -74,11 +75,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Romanian TTS driven by a recording in voices/")
     parser.add_argument("--text", type=Path, default=DEFAULT_TEXT)
     parser.add_argument("--voice", default=DEFAULT_VOICE_NAME,
-                        help="voice name in voices/ (f01, m01) or a WAV path")
+                        help="voice name in voices/ (F1..F5, M1..M5) or a WAV path")
     parser.add_argument("--outdir", type=Path, default=None,
                         help="default: the folder of --text")
     parser.add_argument("--steps", type=int, default=10, help="denoising steps (5 low - 12 high)")
-    parser.add_argument("--speed", type=float, default=0.95, help="0.7 slow - 2.0 fast")
+    parser.add_argument("--speed", type=float, default=1.3, help="0.7 slow - 2.0 fast")
     parser.add_argument("--silence", type=float, default=0.3, help="silence between chunks, seconds")
     parser.add_argument("--seed", type=int, default=1000,
                         help="base seed: line N starts at seed + (N-1)*1000, sentences +100 each")
@@ -86,7 +87,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gpu", action="store_true", help="run the synthesis on the GPU (CUDA)")
     parser.add_argument("--no_split", action="store_true",
                         help="speak the whole text as one part -> one wav file")
-    parser.add_argument("--rebuild", action="store_true", help="force a fresh style build")
+    parser.add_argument("--rebuild", action="store_true", help="force a fresh voice clone")
+    parser.add_argument("--quality", choices=("low", "standard", "high", "best"), default="high",
+                        help="voice-clone training budget when a style is built (default: high)")
     parser.add_argument("--verbose", action="store_true", help="print progress output")
     args = parser.parse_args(argv)
 
@@ -103,10 +106,14 @@ def main(argv: list[str] | None = None) -> int:
                         gpu=args.gpu)
     style_path = style_path_for(voice)
     if args.rebuild:
-        report = build_style(engine, reference=voice, output=style_path, mode="fast")
+        report = clone_voices([voice], verbose=args.verbose, gpu=args.gpu,
+                              quality=args.quality)[0]
         if args.verbose:
-            print(f"style rebuilt: recipe={report['recipe']} similarity={report['similarity']}")
-    style = resolve_style(engine, reference=voice, style_path=style_path, verbose=args.verbose)
+            print(f"style rebuilt: base preset {report['base_preset']} "
+                  f"loss={report['loss']} steps={report['steps']} "
+                  f"(device={report.get('device')}, quality={report.get('quality')})")
+    style = resolve_style(engine, reference=voice, style_path=style_path, verbose=args.verbose,
+                          gpu=args.gpu, quality=args.quality)
 
     addon = MathAddon()
     text_conversion = TextConversionAddon()
@@ -115,7 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     if args.verbose:
         print(f"voice: {voice.name}   steps={args.steps} speed={args.speed} "
-              f"seed={args.seed} adapt={args.adapt} gpu={args.gpu} no_split={args.no_split}")
+              f"seed={args.seed} adapt={args.adapt} gpu={args.gpu} no_split={args.no_split} "
+              f"clone quality={args.quality} (device={'CUDA' if args.gpu else 'CPU'})")
 
     def finish(number: int, future, started: float) -> None:
         samples, duration, report = future.result()

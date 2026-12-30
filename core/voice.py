@@ -3,11 +3,9 @@
 The only voice input is a WAV file. The built-in presets are used internally as
 starting points for the identity search; they are never exposed to callers.
 
-Two builders:
-  build_style(mode="fast")  ONNX inference + ECAPA similarity search over preset
-                            blends. Minutes on CPU, no training.
-  train_voice.py            vendored gradient optimizer (MIT voice-builder).
-                            Slower, closer identity match.
+The standard builder is core/clone_voice.py: the WavLM-gradient clone
+(vendor/supertonic-embed), called by resolve_style when a recording has no style
+JSON yet. build_style(mode="fast") is the older ECAPA preset-blend search.
 """
 from __future__ import annotations
 
@@ -22,7 +20,7 @@ import soundfile as sf
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = ROOT / "models" / "supertonic-3"
 VOICE_DIR = ROOT / "voices"
-DEFAULT_VOICE_NAME = "f01"
+DEFAULT_VOICE_NAME = "F1"
 DEFAULT_VOICE = VOICE_DIR / f"{DEFAULT_VOICE_NAME}.wav"
 ECAPA_DIR = ROOT / "models" / "speechbrain-ecapa"
 EMBED_SR = 16_000
@@ -36,12 +34,12 @@ class VoiceError(RuntimeError):
 
 
 def style_path_for(reference: Path) -> Path:
-    """Style cache of one recording, kept beside it: f01.wav -> f01.style.json."""
+    """Style cache of one recording, kept beside it: F1.wav -> F1.style.json."""
     return reference.with_suffix(".style.json")
 
 
 def find_voice(name: str | Path) -> Path:
-    """Resolve a voice name (f01) to its WAV in voices/; a WAV path is also accepted."""
+    """Resolve a voice name (F1) to its WAV in voices/; a WAV path is also accepted."""
     path = Path(name)
     if path.is_file():
         return path.resolve()
@@ -290,8 +288,11 @@ def nearest_preset(reference: Path = DEFAULT_VOICE, probe_steps: int = 6):
 
 
 def resolve_style(engine, reference: Path = DEFAULT_VOICE, style_path: Path | None = None,
-                  verbose: bool = True):
-    """Return the style of one recording, rebuilding its cache when the WAV changed."""
+                  verbose: bool = True, gpu: bool = False, quality: str = "high"):
+    """Return the style of one recording, cloning it when the cache is missing or stale.
+
+    A clone follows the caller's device (gpu) and training budget (quality).
+    """
     if not reference.is_file():
         raise VoiceError(f"missing reference voice: {reference}")
     if style_path is None:
@@ -304,8 +305,11 @@ def resolve_style(engine, reference: Path = DEFAULT_VOICE, style_path: Path | No
             metadata = {}
         if metadata.get("source_sha256") == digest:
             return engine.style_from_json(style_path)
-    report = build_style(engine, reference=reference, output=style_path, mode="fast")
+    from core.clone_voice import clone_voices
+
+    report = clone_voices([reference], verbose=verbose, gpu=gpu, quality=quality)[0]
     if verbose:
-        print(f"voice style built from {reference.name}: recipe={report['recipe']} "
-              f"similarity={report['similarity']} ({report['metadata']['seconds']}s)")
+        print(f"voice cloned from {reference.name} (device={report.get('device')}, "
+              f"quality={report.get('quality')}): base preset {report['base_preset']} "
+              f"loss={report['loss']} steps={report['steps']}")
     return engine.style_from_json(style_path)
