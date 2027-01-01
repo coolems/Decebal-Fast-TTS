@@ -11,7 +11,6 @@
 *.pt    binary
 *.wav   binary
 
-# Git LFS: model weights, speaker checkpoint, voice recordings
-models/supertonic-3/onnx/*.onnx        filter=lfs diff=lfs merge=lfs -text
-models/**/*.ckpt         filter=lfs diff=lfs merge=lfs -text
-voices/*.wav             filter=lfs diff=lfs merge=lfs -text
+# Git LFS: voice recordings and clone reference windows
+voices/*.wav        filter=lfs diff=lfs merge=lfs -text
+voices/clones/*.wav filter=lfs diff=lfs merge=lfs -text

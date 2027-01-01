@@ -1,9 +1,0 @@
-# V2 keeps duration style frozen and relies on a mandatory external ASR gate.
-speaker: 1.0
-f0: 0.0
-energy: 0.0
-duration: 0.0
-pause: 0.0
-spectral: 0.0
-style_ttl_drift: 0.5
-style_dp_drift: 0.0

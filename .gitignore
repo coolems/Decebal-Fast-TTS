@@ -6,12 +6,13 @@ env/
 __pycache__/
 *.py[cod]
 
-# Generated audio (speak.py output)
-test/line_*.wav
+# Generated audio and voice-clone caches (regenerable)
 *.wav.tmp
+outputs/
+test/line_*.wav
+voices/*_voice_clone.pt
 
 # Scratch / cache
-voices/.candidate.style.json
 .temp/
 .hf_cache/
 .mypy_cache/

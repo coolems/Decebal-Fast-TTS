@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "decebal-fast-tts"
+version = "0.1.0"
+description = "Decebal Fast TTS: local Romanian zero-shot voice-cloning TTS (own code, derived from OmniVoice)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "Decebal-Fast-TTS contributors" }]
+keywords = ["tts", "text-to-speech", "voice-cloning", "romanian", "zero-shot"]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "torch>=2.4",
+    "torchaudio>=2.4",
+    "transformers>=5.3.0",
+    "accelerate",
+    "pydub",
+    "numpy",
+    "soundfile",
+    "librosa",
+    "huggingface-hub",
+]
+
+[project.scripts]
+decebal-speak = "decebal_tts.cli:main"
+
+[tool.hatch.build.targets.sdist]
+include = ["decebal_tts", "addons"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["decebal_tts"]
+
+[tool.uv.sources]
+# Install PyTorch with CUDA support on Linux/Windows (CUDA doesn't exist for Mac).
+torch = [
+  { index = "pytorch-cuda", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+torchaudio = [
+  { index = "pytorch-cuda", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cuda"
+# Use PyTorch built for NVIDIA Toolkit version 12.8.
+url = "https://download.pytorch.org/whl/cu128"
+# Only use this index when explicitly requested by `tool.uv.sources`.
+explicit = true
+
+[tool.uv]
+constraint-dependencies = [
+    "torch==2.8.0",
+    "torchaudio==2.8.0",
+]
