@@ -122,7 +122,7 @@ def parse_args(argv=None):
                              "quality). Use 32 for full quality.")
     parser.add_argument("--guidance_scale", type=float, default=2.0,
                         help="Classifier-free guidance scale (default 2.0).")
-    parser.add_argument("--attn", default="sdpa", choices=["sdpa", "eager", "flash_attention_2"],
+    parser.add_argument("--attn", default="sdpa", choices=["sdpa", "eager"],
                         help="Attention implementation (default sdpa).")
     parser.add_argument("--dtype", default="auto",
                         choices=["auto", "float32", "float16", "bfloat16"],

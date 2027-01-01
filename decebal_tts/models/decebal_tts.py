@@ -290,7 +290,7 @@ def _config_model_type(path: str) -> str | None:
 
 class DecebalTTS(PreTrainedModel):
     _supports_flex_attn = True
-    _supports_flash_attn_2 = True
+    _supports_flash_attn = False
     _supports_sdpa = True
     config_class = DecebalConfig
 
